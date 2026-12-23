@@ -15,7 +15,9 @@ typealias SendCmdFn = @convention(c) (UInt32, CFDictionary?) -> Bool
 let getInfo = unsafeBitCast(getInfoSym, to: GetInfoFn.self)
 let sendCmd = unsafeBitCast(sendCmdSym, to: SendCmdFn.self)
 
-func emitNowPlaying(_ info: [String: Any]?, overridePlaying: Bool? = nil, prefix: String = "NP") {
+var lastArtworkDigest: Int?
+
+func emitNowPlaying(_ info: [String: Any]?, overridePlaying: Bool? = nil, prefix: String = "NP", includeArtwork: Bool = true) {
     let title = (info?["kMRMediaRemoteNowPlayingInfoTitle"] as? String) ?? ""
     let artist = (info?["kMRMediaRemoteNowPlayingInfoArtist"] as? String) ?? ""
     let duration = (info?["kMRMediaRemoteNowPlayingInfoDuration"] as? NSNumber)?.doubleValue ?? 0
@@ -36,8 +38,19 @@ func emitNowPlaying(_ info: [String: Any]?, overridePlaying: Bool? = nil, prefix
         "elapsed": currentElapsed,
         "playing": playing
     ]
-    if let artData = info?["kMRMediaRemoteNowPlayingInfoArtworkData"] as? Data, !artData.isEmpty, artData.count < 2_500_000 {
-        payload["artworkBase64"] = artData.base64EncodedString()
+    if includeArtwork,
+       let artData = info?["kMRMediaRemoteNowPlayingInfoArtworkData"] as? Data,
+       !artData.isEmpty,
+       artData.count < 2_500_000 {
+        var hasher = Hasher()
+        hasher.combine(artData.count)
+        hasher.combine(artData.prefix(256))
+        hasher.combine(artData.suffix(256))
+        let digest = hasher.finalize()
+        if digest != lastArtworkDigest {
+            lastArtworkDigest = digest
+            payload["artworkBase64"] = artData.base64EncodedString()
+        }
     }
     if let json = try? JSONSerialization.data(withJSONObject: payload),
        let str = String(data: json, encoding: .utf8) {
@@ -47,7 +60,7 @@ func emitNowPlaying(_ info: [String: Any]?, overridePlaying: Bool? = nil, prefix
 }
 
 // Optional one-shot mode if passed a delta argument
-if CommandLine.arguments.count > 1, let oneShotDelta = Double(CommandLine.arguments[1]) {
+if CommandLine.arguments.count > 1, let oneShotDelta = Double(CommandLine.arguments[1]), oneShotDelta.isFinite {
     let sem = DispatchSemaphore(value: 0)
     getInfo(DispatchQueue.global()) { raw in
         defer { sem.signal() }
@@ -76,6 +89,7 @@ var inFlight = false
 let stateLock = NSLock()
 
 func applySeek(_ target: Double, duration: Double) {
+    guard target.isFinite, duration.isFinite, duration > 0 else { return }
     let clamped = max(0, min(duration, target))
     stateLock.lock()
     cachedTarget = clamped
@@ -92,7 +106,7 @@ func flushPending() {
     stateLock.lock()
     let delta = pendingDelta
     pendingDelta = 0
-    if delta == 0 {
+    if delta == 0 || !delta.isFinite {
         inFlight = false
         stateLock.unlock()
         return
@@ -122,7 +136,7 @@ func flushPending() {
             return
         }
 
-        emitNowPlaying(info)
+        emitNowPlaying(info, includeArtwork: false)
 
         let elapsed = (info["kMRMediaRemoteNowPlayingInfoElapsedTime"] as? NSNumber)?.doubleValue ?? 0
         let rate = (info["kMRMediaRemoteNowPlayingInfoPlaybackRate"] as? NSNumber)?.doubleValue ?? 0
@@ -151,7 +165,16 @@ while let line = readLine(strippingNewline: true) {
         stateLock.unlock()
     } else if line == "NOWPLAYING" {
         getInfo(workQueue) { raw in
-            emitNowPlaying(raw as? [String: Any], prefix: "NP")
+            emitNowPlaying(raw as? [String: Any], prefix: "NP", includeArtwork: true)
+        }
+    } else if line.hasPrefix("TOGGLE ") {
+        let reqID = String(line.dropFirst(7))
+        getInfo(workQueue) { raw in
+            let info = raw as? [String: Any]
+            let rate = (info?["kMRMediaRemoteNowPlayingInfoPlaybackRate"] as? NSNumber)?.doubleValue ?? 0
+            let wasPlaying = rate > 0.001
+            _ = sendCmd(2, nil)
+            emitNowPlaying(info, overridePlaying: !wasPlaying, prefix: "TOGGLED \(reqID)", includeArtwork: true)
         }
     } else if line == "TOGGLE" {
         getInfo(workQueue) { raw in
@@ -159,11 +182,11 @@ while let line = readLine(strippingNewline: true) {
             let rate = (info?["kMRMediaRemoteNowPlayingInfoPlaybackRate"] as? NSNumber)?.doubleValue ?? 0
             let wasPlaying = rate > 0.001
             _ = sendCmd(2, nil)
-            emitNowPlaying(info, overridePlaying: !wasPlaying, prefix: "TOGGLED")
+            emitNowPlaying(info, overridePlaying: !wasPlaying, prefix: "TOGGLED", includeArtwork: true)
         }
     } else if line.hasPrefix("SEEK ") {
         let numStr = line.dropFirst(5)
-        if let delta = Double(numStr), delta != 0 {
+        if let delta = Double(numStr), delta.isFinite, delta != 0 {
             stateLock.lock()
             pendingDelta += delta
             let shouldStart = !inFlight

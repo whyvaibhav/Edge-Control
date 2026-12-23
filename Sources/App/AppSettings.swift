@@ -435,12 +435,12 @@ public final class AppSettings: ObservableObject {
     }
 
     public var hapticStrength: HapticStrength {
-        get { HapticStrength(rawValue: hapticStrengthRaw) ?? .medium }
+        get { HapticStrength(rawValue: hapticStrengthRaw) ?? .strong }
         set { hapticStrengthRaw = newValue.rawValue; objectWillChange.send() }
     }
 
     public var hudStyle: HUDStyle {
-        get { HUDStyle(rawValue: hudStyleRaw) ?? .liquidGlass }
+        get { HUDStyle(rawValue: hudStyleRaw) ?? .native }
         set { hudStyleRaw = newValue.rawValue; objectWillChange.send() }
     }
 
@@ -539,13 +539,25 @@ public final class AppSettings: ObservableObject {
         objectWillChange.send()
     }
 
+    private static let allowedURLSchemes: Set<String> = ["https", "http", "mailto", "tel", "shortcuts"]
+
     public static func normalizeURLString(_ raw: String) -> URL? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        if trimmed.contains("://") || trimmed.hasPrefix("mailto:") || trimmed.hasPrefix("tel:") {
-            return URL(string: trimmed)
+        if trimmed.contains(":") {
+            guard let url = URL(string: trimmed),
+                  let scheme = url.scheme?.lowercased(),
+                  allowedURLSchemes.contains(scheme) else {
+                return nil
+            }
+            return url
         }
-        return URL(string: "https://\(trimmed)")
+        guard let url = URL(string: "https://\(trimmed)"),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "https" else {
+            return nil
+        }
+        return url
     }
 
     public func cornerDisplaySubtitle(for corner: TrackpadCorner) -> String {

@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import IOKit
 
 public struct MTPoint {
     public var x: Float
@@ -63,7 +64,9 @@ public final class MultitouchBridge {
     private typealias MTActuatorActuateFn = @convention(c) (AnyObject, Int32, UInt32, Float, Float) -> Int32
 
     private static let frameworkPath = "/System/Library/PrivateFrameworks/MultitouchSupport.framework/MultitouchSupport"
+    private static let stateLock = NSLock()
     private static var activeHandler: FrameHandler?
+    private static var activeHandlerOwner: ObjectIdentifier?
     private static var actuatorHandle: UnsafeMutableRawPointer?
     private static var actuators: [AnyObject] = []
     private static var fnActuatorCreate: MTActuatorCreateFromDeviceIDFn?
@@ -89,20 +92,15 @@ public final class MultitouchBridge {
 
     deinit {
         stop()
-        if let handle {
-            dlclose(handle)
-        }
+        // Intentionally do not dlclose MultitouchSupport.framework (dyld shared cache
+        // system library) so late background frame callbacks cannot jump into unmapped code.
     }
 
     private func loadSymbols() {
         guard let h = dlopen(Self.frameworkPath, RTLD_LAZY) else { return }
         handle = h
-        Self.actuatorHandle = h
         if let sym = dlsym(h, "MTDeviceCreateList") {
             fnCreateList = unsafeBitCast(sym, to: MTDeviceCreateListFn.self)
-        }
-        if let sym = dlsym(h, "MTDeviceGetDeviceID") {
-            Self.fnGetDeviceID = unsafeBitCast(sym, to: MTDeviceGetDeviceIDFn.self)
         }
         if let sym = dlsym(h, "MTRegisterContactFrameCallback") {
             fnRegister = unsafeBitCast(sym, to: MTRegisterCallbackFn.self)
@@ -116,6 +114,12 @@ public final class MultitouchBridge {
         if let sym = dlsym(h, "MTDeviceStop") {
             fnStop = unsafeBitCast(sym, to: MTDeviceStopFn.self)
         }
+
+        Self.stateLock.lock()
+        Self.actuatorHandle = h
+        if let sym = dlsym(h, "MTDeviceGetDeviceID") {
+            Self.fnGetDeviceID = unsafeBitCast(sym, to: MTDeviceGetDeviceIDFn.self)
+        }
         if let sym = dlsym(h, "MTActuatorCreateFromDeviceID") {
             Self.fnActuatorCreate = unsafeBitCast(sym, to: MTActuatorCreateFromDeviceIDFn.self)
         }
@@ -128,6 +132,7 @@ public final class MultitouchBridge {
         if let sym = dlsym(h, "MTActuatorActuate") {
             Self.fnActuatorActuate = unsafeBitCast(sym, to: MTActuatorActuateFn.self)
         }
+        Self.stateLock.unlock()
     }
 
     @discardableResult
@@ -136,9 +141,17 @@ public final class MultitouchBridge {
         guard let fnCreateList, let fnRegister, let fnStart else { return 0 }
         guard let list = fnCreateList()?.takeRetainedValue() else { return 0 }
 
+        Self.stateLock.lock()
         Self.activeHandler = handler
+        Self.activeHandlerOwner = ObjectIdentifier(self)
+        let getID = Self.fnGetDeviceID
+        let createActuator = Self.fnActuatorCreate
+        let openActuator = Self.fnActuatorOpen
+        Self.stateLock.unlock()
+
         let count = CFArrayGetCount(list)
         devices.reserveCapacity(count)
+        var openedActuators: [AnyObject] = []
 
         for i in 0..<count {
             guard let ptr = CFArrayGetValueAtIndex(list, i) else { continue }
@@ -148,26 +161,40 @@ public final class MultitouchBridge {
             devices.append(dev)
 
             // Attach Force Touch actuator for reliable background haptics
-            if let getID = Self.fnGetDeviceID,
-               let createActuator = Self.fnActuatorCreate,
-               let openActuator = Self.fnActuatorOpen {
+            if let getID, let createActuator, let openActuator {
                 var devID: UInt64 = 0
                 if getID(dev, &devID) == 0, devID != 0,
                    let actuator = createActuator(devID)?.takeRetainedValue() {
                     if openActuator(actuator) == 0 {
-                        Self.actuators.append(actuator)
+                        openedActuators.append(actuator)
                     }
                 }
             }
+        }
+
+        if !openedActuators.isEmpty {
+            Self.stateLock.lock()
+            Self.actuators.append(contentsOf: openedActuators)
+            Self.stateLock.unlock()
         }
         return devices.count
     }
 
     public func stop() {
-        for act in Self.actuators {
-            _ = Self.fnActuatorClose?(act)
+        let ownerID = ObjectIdentifier(self)
+        Self.stateLock.lock()
+        if Self.activeHandlerOwner == ownerID {
+            Self.activeHandler = nil
+            Self.activeHandlerOwner = nil
         }
+        let closingActuators = Self.actuators
         Self.actuators.removeAll(keepingCapacity: true)
+        let closeFn = Self.fnActuatorClose
+        Self.stateLock.unlock()
+
+        for act in closingActuators {
+            _ = closeFn?(act)
+        }
 
         guard !devices.isEmpty else { return }
         for dev in devices {
@@ -186,6 +213,8 @@ public final class MultitouchBridge {
     /// Returns true if at least one actuator fired.
     @discardableResult
     public static func fireHaptic(actuationID: Int32) -> Bool {
+        stateLock.lock()
+        defer { stateLock.unlock() }
         guard let actuate = fnActuatorActuate, !actuators.isEmpty else { return false }
         var fired = false
         for act in actuators {
@@ -203,9 +232,54 @@ public final class MultitouchBridge {
         Double,
         Int32
     ) -> Int32 = { _, data, numFingers, _, _ in
-        guard let handler = MultitouchBridge.activeHandler else { return 0 }
+        stateLock.lock()
+        let handler = activeHandler
+        stateLock.unlock()
+        guard let handler else { return 0 }
         let contacts = data?.assumingMemoryBound(to: MTContact.self)
         handler(contacts, numFingers)
         return 0
+    }
+}
+
+/// Calls `onConnect` when a multitouch device (such as a Magic Trackpad) appears.
+public final class TrackpadWatcher {
+    private let onConnect: () -> Void
+    private var port: IONotificationPortRef?
+    private var iterator: io_iterator_t = 0
+
+    public init(onConnect: @escaping () -> Void) {
+        self.onConnect = onConnect
+        guard let port = IONotificationPortCreate(kIOMainPortDefault) else { return }
+        self.port = port
+        IONotificationPortSetDispatchQueue(port, .main)
+        let result = IOServiceAddMatchingNotification(
+            port,
+            kIOFirstMatchNotification,
+            IOServiceMatching("AppleMultitouchDevice"),
+            { refcon, iterator in
+                guard let refcon else { return }
+                let watcher = Unmanaged<TrackpadWatcher>.fromOpaque(refcon).takeUnretainedValue()
+                if TrackpadWatcher.drain(iterator) { watcher.onConnect() }
+            },
+            Unmanaged.passUnretained(self).toOpaque(),
+            &iterator
+        )
+        // Draining arms the notification; devices already present are handled at start.
+        if result == KERN_SUCCESS { _ = Self.drain(iterator) }
+    }
+
+    deinit {
+        if iterator != 0 { IOObjectRelease(iterator) }
+        if let port { IONotificationPortDestroy(port) }
+    }
+
+    private static func drain(_ iterator: io_iterator_t) -> Bool {
+        var found = false
+        while case let service = IOIteratorNext(iterator), service != 0 {
+            IOObjectRelease(service)
+            found = true
+        }
+        return found
     }
 }

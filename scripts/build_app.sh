@@ -37,7 +37,8 @@ if [[ "$CONFIG" == "release" ]]; then
     strip -x "$APP_BUNDLE/Contents/MacOS/$APP_BINARY"
 fi
 
-codesign --force --deep --sign - \
+SIGN_IDENTITY="${SIGN_IDENTITY:--}"
+codesign --force --deep --options runtime --sign "$SIGN_IDENTITY" \
     --entitlements "$ROOT_DIR/Config/EdgeControl.entitlements" \
     "$APP_BUNDLE"
 

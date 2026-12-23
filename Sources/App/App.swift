@@ -30,14 +30,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     )
 
     private var bridge: MultitouchBridge?
+    private var trackpadWatcher: TrackpadWatcher?
     private var wakeObserver: NSObjectProtocol?
     private var statusItem: NSStatusItem?
     private var popover: NSPopover?
     private var controlWindow: NSWindow?
     private var accessibilityGuideWindow: NSWindow?
     private var settingsCancellable: AnyCancellable?
+    private var lastShowMenuBarIcon = true
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        Self.importOriginalSettings()
         NSApp.setActivationPolicy(.accessory)
 
         // Check Accessibility silently on launch (no abrupt system popup).
@@ -48,6 +51,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         setupStatusItem()
         startTrackpadTracking()
 
+        lastShowMenuBarIcon = settings.showMenuBarIcon
         settingsCancellable = settings.objectWillChange
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
@@ -61,6 +65,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         ) { [weak self] _ in
             self?.bridge?.restart()
             self?.refreshLevels()
+        }
+
+        trackpadWatcher = TrackpadWatcher { [weak self] in
+            // Give the new device a moment to finish starting before listing it.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                self?.bridge?.restart()
+            }
         }
 
         // Open Control Window automatically on first launch so user sees it immediately
@@ -78,6 +89,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if settings.autoCheckUpdates {
             Task { await updater.checkForUpdates(silent: true) }
         }
+    }
+
+    /// Carries preferences over from the original app's bundle identifier, once.
+    private static func importOriginalSettings() {
+        let defaults = UserDefaults.standard
+        guard !defaults.bool(forKey: "didImportOriginalSettings") else { return }
+        let old = defaults.persistentDomain(forName: "com.local.edgecontrol") ?? [:]
+        for (key, value) in old where defaults.object(forKey: key) == nil {
+            defaults.set(value, forKey: key)
+        }
+        defaults.set(true, forKey: "didImportOriginalSettings")
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -137,11 +159,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func syncStatusItemVisibility() {
+        let shouldShow = settings.showMenuBarIcon
+        guard shouldShow != lastShowMenuBarIcon || statusItem == nil else { return }
+        lastShowMenuBarIcon = shouldShow
         if statusItem == nil {
             setupStatusItem()
         }
-        statusItem?.isVisible = settings.showMenuBarIcon
-        if !settings.showMenuBarIcon {
+        statusItem?.isVisible = shouldShow
+        if !shouldShow {
             popover?.performClose(nil)
         }
     }
@@ -211,7 +236,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     // MARK: - Standard Draggable, Minimizable, Background-Capable Control Window
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        // Hide window instead of quitting so Edge Control keeps running in background
+        if sender === accessibilityGuideWindow {
+            checkAccessibility(prompt: false)
+            sender.orderOut(nil)
+            sender.contentViewController = nil
+            accessibilityGuideWindow = nil
+            return false
+        }
+        // Hide control window instead of quitting so Edge Control keeps running in background
         sender.orderOut(nil)
         return false
     }
@@ -295,6 +327,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         win.titlebarAppearsTransparent = true
         win.isMovableByWindowBackground = true
         win.isReleasedWhenClosed = false
+        win.delegate = self
         win.level = .floating
         win.backgroundColor = NSColor(red: 0.09, green: 0.10, blue: 0.13, alpha: 1.0)
 
@@ -305,6 +338,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             onClose: { [weak self] in
                 self?.checkAccessibility(prompt: false)
                 self?.accessibilityGuideWindow?.orderOut(nil)
+                self?.accessibilityGuideWindow?.contentViewController = nil
+                self?.accessibilityGuideWindow = nil
             }
         )
         let hosting = NSHostingController(rootView: view)

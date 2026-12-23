@@ -1,14 +1,18 @@
 # Edge Control
 
-A tiny (~600 KB), zero-dependency native macOS 13.0+ menu bar utility in Swift and SwiftUI that turns your MacBook trackpad edges and corners into tactile controls for volume, brightness, keyboard backlight, media playback, and custom shortcuts.
+This is a modified version of [Edge Control by chahat-ji](https://github.com/chahat-ji/Edge-Control), used under the MIT licence.
 
-[![Download DMG](https://img.shields.io/badge/Download-Edge--Control.dmg-42B4FF?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/chahat-ji/Edge-Control/raw/main/releases/Edge-Control.dmg)
-[![Platform](https://img.shields.io/badge/macOS-13.0%2B-black)](https://github.com/chahat-ji/Edge-Control/raw/main/releases/Edge-Control.dmg)
+**Now-playing details and slide-to-seek need Apple's Command Line Tools** (`xcode-select --install`). Everything else works without them.
+
+A small native macOS 13.0+ menu bar utility in Swift and SwiftUI that turns your MacBook trackpad edges and corners into tactile controls for volume, brightness, keyboard backlight, media playback, and custom shortcuts.
+
+[![Download DMG](https://img.shields.io/badge/Download-Edge--Control.dmg-42B4FF?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/whyvaibhav/Edge-Control/releases/latest)
+[![Platform](https://img.shields.io/badge/macOS-13.0%2B-black)](https://github.com/whyvaibhav/Edge-Control/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 ## Download & Install
 
-1. **[Direct Download: `Edge-Control.dmg` (v1.3.4, ~1.4 MB) →](https://github.com/chahat-ji/Edge-Control/raw/main/releases/Edge-Control.dmg)**
+1. Download the `.dmg` from the [latest release](https://github.com/whyvaibhav/Edge-Control/releases/latest).
 2. Open the `.dmg` and drag **Edge Control.app** into your **Applications** folder.
 3. **First launch (required once):** Because this app is ad-hoc signed (not notarized with a paid Apple Developer account), macOS will show a warning: *"Apple could not verify 'Edge Control' is free of malware..."*.
    - Click **Done** *(do **not** click Move to Trash)*.
@@ -49,7 +53,7 @@ A tiny (~600 KB), zero-dependency native macOS 13.0+ menu bar utility in Swift a
 Requires macOS 13+ and Swift 5.9+ (Command Line Tools or Xcode):
 
 ```bash
-git clone https://github.com/chahat-ji/Edge-Control.git
+git clone https://github.com/whyvaibhav/Edge-Control.git
 cd Edge-Control
 
 # Build size-optimized Edge Control.app (~608 KB)
@@ -61,10 +65,10 @@ cd Edge-Control
 
 ## Contributing & Feedback
 
-- **Report a bug:** [Open a bug report](https://github.com/chahat-ji/Edge-Control/issues/new?template=bug_report.md)
-- **Request a feature:** [Open a feature request](https://github.com/chahat-ji/Edge-Control/issues/new?template=feature_request.md)
+- **Report a bug:** [Open a bug report](https://github.com/whyvaibhav/Edge-Control/issues/new?template=bug_report.md)
+- **Request a feature:** [Open a feature request](https://github.com/whyvaibhav/Edge-Control/issues/new?template=feature_request.md)
 
 ## Credits & License
 
-**Made in India · Developer: [Chahat](https://github.com/chahat-ji)**  
+Original app made in India by [Chahat](https://github.com/chahat-ji).  
 Released under the [MIT License](LICENSE).

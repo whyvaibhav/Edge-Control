@@ -273,7 +273,11 @@ struct MenuBarPanelView: View {
             quickTile(
                 icon: "viewfinder",
                 title: "Corners",
-                subtitle: settings.cornersEnabled ? settings.action(for: .topRight).label : "Off",
+                subtitle: {
+                    guard settings.cornersEnabled else { return "Off" }
+                    let active = TrackpadCorner.allCases.filter { settings.action(for: $0) != .doNothing }.count
+                    return active == 0 ? "None set" : "\(active) configured"
+                }(),
                 isOn: settings.cornersEnabled
             ) {
                 withAnimation(.easeInOut(duration: 0.18)) { live.panelRoute = .corners }

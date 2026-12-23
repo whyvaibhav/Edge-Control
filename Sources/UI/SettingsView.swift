@@ -165,7 +165,11 @@ struct SettingsView: View {
                         VStack(spacing: 0) {
                             toggleRow(title: "Slide to seek", subtitle: "Scrub media edge instead of skip", isOn: $settings.slideToSeek)
                             divider
-                            toggleRow(title: "Double-tap play/pause", subtitle: "Middle of bottom edge", isOn: $settings.mediaDoubleTapMiddle)
+                            toggleRow(
+                                title: "Double-tap play/pause",
+                                subtitle: settings.swapTopBottom ? "Middle of top edge" : "Middle of bottom edge",
+                                isOn: $settings.mediaDoubleTapMiddle
+                            )
                             divider
                             toggleRow(title: "Corner double-taps", subtitle: "Enable all 4 corner shortcuts", isOn: $settings.cornersEnabled)
                             divider
@@ -217,6 +221,12 @@ struct SettingsView: View {
                                 )
                             )
                             divider
+                            if !SystemController.hasDeveloperTools {
+                                Text("Song details and slide-to-seek need Apple's Command Line Tools: run xcode-select --install")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 12)
+                            }
                             toggleRow(title: "Automatic updates", subtitle: "Check for new versions on launch", isOn: $settings.autoCheckUpdates)
                             divider
                             HStack {
@@ -256,10 +266,10 @@ struct SettingsView: View {
 
                         // Developer credits footer
                         VStack(spacing: 4) {
-                            Text("Made in India · Developer: Chahat")
+                            Text("Based on Edge Control by Chahat · MIT licence")
                                 .font(.system(size: 11, weight: .medium))
                                 .foregroundStyle(.secondary)
-                            Link("GitHub — chahat-ji/Edge-Control", destination: URL(string: "https://github.com/chahat-ji/Edge-Control")!)
+                            Link("GitHub — whyvaibhav/Edge-Control", destination: URL(string: "https://github.com/whyvaibhav/Edge-Control")!)
                                 .font(.system(size: 10.5, weight: .semibold))
                                 .foregroundStyle(EdgeControlTheme.accent)
                         }
@@ -494,7 +504,7 @@ private final class SlotKeyListener: ObservableObject {
                 self?.stop()
                 return nil
             }
-            return nil
+            return event
         }
 
         flagsMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in

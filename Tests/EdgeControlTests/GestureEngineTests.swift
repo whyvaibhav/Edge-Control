@@ -41,7 +41,7 @@ final class GestureEngineTests: XCTestCase {
     func testStepMultiplierQuarterSteps() {
         XCTAssertEqual(GestureEngine.stepMultiplier(preciseSliding: false, fineControlEnabled: true, shiftHeld: false, optionHeld: false), 1.0)
         XCTAssertEqual(GestureEngine.stepMultiplier(preciseSliding: false, fineControlEnabled: true, shiftHeld: true, optionHeld: true), 0.25)
-        XCTAssertEqual(GestureEngine.stepMultiplier(preciseSliding: true, fineControlEnabled: false, shiftHeld: false, optionHeld: false), 0.25)
+        XCTAssertEqual(GestureEngine.stepMultiplier(preciseSliding: true, fineControlEnabled: false, shiftHeld: false, optionHeld: false), 0.5)
     }
 
     func testFourteenCornerActionsPresent() {
@@ -71,6 +71,22 @@ final class GestureEngineTests: XCTestCase {
         XCTAssertEqual(AppSettings.normalizeURLString("mailto:test@example.com")?.absoluteString, "mailto:test@example.com")
         XCTAssertNil(AppSettings.normalizeURLString("   "))
         XCTAssertNil(AppSettings.normalizeURLString(""))
+        XCTAssertNil(AppSettings.normalizeURLString("file:///etc/passwd"))
+        XCTAssertNil(AppSettings.normalizeURLString("javascript:alert(1)"))
+    }
+
+    func testUpdaterURLAndExecutableValidation() {
+        XCTAssertTrue(UpdateChecker.isAllowedDownloadURL(URL(string: "https://github.com/whyvaibhav/Edge-Control/releases/download/v1.3.10/Edge-Control-v1.3.10.zip")!, expectedExtension: "zip"))
+        XCTAssertTrue(UpdateChecker.isAllowedDownloadURL(URL(string: "https://objects.githubusercontent.com/abc/Edge-Control.dmg")!, expectedExtension: "dmg"))
+        XCTAssertFalse(UpdateChecker.isAllowedDownloadURL(URL(string: "http://github.com/whyvaibhav/Edge-Control/releases/download/v1.3.10/Edge-Control.zip")!, expectedExtension: "zip"))
+        XCTAssertFalse(UpdateChecker.isAllowedDownloadURL(URL(string: "https://evil.example/Edge-Control.zip")!, expectedExtension: "zip"))
+        XCTAssertFalse(UpdateChecker.isAllowedDownloadURL(URL(string: "https://github.com/whyvaibhav/Edge-Control/releases/download/v1.3.10/payload.command")!, expectedExtension: "dmg"))
+        XCTAssertTrue(UpdateChecker.isAllowedReleasePageURL(URL(string: "https://github.com/whyvaibhav/Edge-Control/releases/tag/v1.3.10")!))
+        XCTAssertFalse(UpdateChecker.isAllowedReleasePageURL(URL(string: "https://evil.example/releases/tag/v1.3.10")!))
+        XCTAssertTrue(UpdateChecker.isSafeExecutableName("EdgeControl"))
+        XCTAssertFalse(UpdateChecker.isSafeExecutableName("../EdgeControl"))
+        XCTAssertFalse(UpdateChecker.isSafeExecutableName("sub/EdgeControl"))
+        XCTAssertFalse(UpdateChecker.isSafeExecutableName(""))
     }
 
     func testCustomShortcutCodableRoundTrip() throws {

@@ -12,7 +12,7 @@ public struct TouchSample {
 /// - Zero main-thread dispatches on idle/ignored frames (0% lag).
 /// - Strict edge-start locking: only fresh `makeTouch` landings inside an edge zone can trigger.
 /// - Direction-along-edge gating: dragging inward cancels the touch instead of triggering.
-/// - Rate-limited crisp ticks (~52 ms cooldown) so fast slides feel like distinct picker-wheel detents.
+/// - Rate-limited crisp ticks (~32 ms cooldown) so fast slides feel like distinct picker-wheel detents.
 public final class GestureEngine {
     private let settings: AppSettings
     private let cursorLocker: CursorLocker
@@ -37,6 +37,8 @@ public final class GestureEngine {
     private var didHitLimitThisTouch = false
     private var seekTotalSeconds: Double = 0
     private var lastKnownPlaying = false
+    private var lastAccessibilityTrusted: Bool?
+    private var lastKeyLightLevel: Double = 0.4
 
     // Double-tap tracking (corners + bottom media middle)
     private var lastCornerTap: (corner: TrackpadCorner, time: TimeInterval)?
@@ -124,6 +126,17 @@ public final class GestureEngine {
         if preciseSliding { return 0.5 }
         if fineControlEnabled && shiftHeld && optionHeld { return 0.25 }
         return 1.0
+    }
+
+    private static func currentModifierFlags() -> NSEvent.ModifierFlags {
+        let cgFlags = CGEventSource.flagsState(.hidSystemState)
+        var out: NSEvent.ModifierFlags = []
+        if cgFlags.contains(.maskSecondaryFn) { out.insert(.function) }
+        if cgFlags.contains(.maskAlternate) { out.insert(.option) }
+        if cgFlags.contains(.maskShift) { out.insert(.shift) }
+        if cgFlags.contains(.maskCommand) { out.insert(.command) }
+        if cgFlags.contains(.maskControl) { out.insert(.control) }
+        return out
     }
 
     public static func passesModifierGuard(_ guardMode: ModifierGuard, flags: NSEvent.ModifierFlags) -> Bool {
@@ -283,7 +296,7 @@ public final class GestureEngine {
                 return
             }
 
-            let flags = NSEvent.modifierFlags
+            let flags = Self.currentModifierFlags()
             guard Self.passesModifierGuard(settings.modifierGuard, flags: flags) else {
                 ignoredID = trackedID
                 endCurrentTouch()
@@ -298,7 +311,7 @@ public final class GestureEngine {
             }
         }
 
-        let flags = NSEvent.modifierFlags
+        let flags = Self.currentModifierFlags()
         let precision = Self.stepMultiplier(
             preciseSliding: settings.preciseSliding,
             fineControlEnabled: settings.fineControlEnabled,
@@ -527,8 +540,14 @@ public final class GestureEngine {
             )
         }
 
-        system.togglePlayPause(fallbackIsPlaying: lastKnownPlaying) { snap in
-            showSnap(snap)
+        if performToggle {
+            system.togglePlayPause(fallbackIsPlaying: lastKnownPlaying) { snap in
+                showSnap(snap)
+            }
+        } else {
+            system.fetchNowPlaying(fallbackIsPlaying: lastKnownPlaying) { snap in
+                showSnap(snap)
+            }
         }
     }
 
@@ -584,7 +603,8 @@ public final class GestureEngine {
 
     private func shouldUseNativeOSD() -> Bool {
         let trusted = AXIsProcessTrusted()
-        if trusted != live.accessibilityGranted {
+        if trusted != lastAccessibilityTrusted {
+            lastAccessibilityTrusted = trusted
             DispatchQueue.main.async {
                 self.live.accessibilityGranted = trusted
             }
@@ -728,8 +748,9 @@ public final class GestureEngine {
         let wantsNative = shouldUseNativeOSD()
         let quarterStep = precision < 0.99
         let delta = (up ? 1.0 : -1.0) * (1.0 / 16.0) * Double(precision)
-        let prev = system.readKeyLight() ?? live.keyLightLevel
+        let prev = system.readKeyLight() ?? lastKeyLightLevel
         let newLevel = system.adjustKeyLight(by: delta, postMediaKey: wantsNative, quarterStep: quarterStep)
+        lastKeyLightLevel = newLevel
         let hitLimit = abs(newLevel - prev) < 0.001 && (newLevel <= 0.001 || newLevel >= 0.999)
         if hitLimit {
             if !didHitLimitThisTouch {

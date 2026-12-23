@@ -36,14 +36,12 @@ public final class SystemController {
     private typealias MRMediaRemoteSendCommandFn = @convention(c) (UInt32, CFDictionary?) -> Bool
     private typealias MRMediaRemoteGetNowPlayingInfoFn = @convention(c) (DispatchQueue, @escaping (CFDictionary?) -> Void) -> Void
     private typealias MRMediaRemoteGetNowPlayingIsPlayingFn = @convention(c) (DispatchQueue, @escaping (Bool) -> Void) -> Void
-    private typealias MRMediaRemoteSetElapsedTimeFn = @convention(c) (Double) -> Void
 
     // MediaRemote command IDs (MRCommand)
     private static let kMRTogglePlayPause: UInt32 = 2
     private static let kMRNextTrack: UInt32 = 4
     private static let kMRPreviousTrack: UInt32 = 5
-    private static let kMRSkipForward: UInt32 = 17
-    private static let kMRSkipBackward: UInt32 = 18
+    private static let maxSeekBufferBytes = 10 * 1024 * 1024
 
     private var dsGetBrightness: DSGetBrightnessFn?
     private var dsSetBrightness: DSSetBrightnessFn?
@@ -52,20 +50,24 @@ public final class SystemController {
     private var mrSendCommand: MRMediaRemoteSendCommandFn?
     private var mrGetNowPlayingInfo: MRMediaRemoteGetNowPlayingInfoFn?
     private var mrGetIsPlaying: MRMediaRemoteGetNowPlayingIsPlayingFn?
-    private var mrSetElapsedTime: MRMediaRemoteSetElapsedTimeFn?
     private var kbClient: NSObject?
+    private let brightnessLock = NSLock()
     private var cachedBrightness: Double = 0.6
-    private var cachedKeyLight: Double = 0.4
-    private var hidConnect: io_connect_t = 0
     private var brightnessTarget: Double = 0.6
     private var brightnessRampToken: UInt64 = 0
-    private let brightnessQueue = DispatchQueue(label: "com.local.edgecontrol.brightness", qos: .userInteractive)
-    private let seekQueue = DispatchQueue(label: "com.local.edgecontrol.seek", qos: .userInteractive)
+    private let keyLightLock = NSLock()
+    private var cachedKeyLight: Double = 0.4
+    private var hidConnect: io_connect_t = 0
+    private let brightnessQueue = DispatchQueue(label: "com.whyvaibhav.edgecontrol.brightness", qos: .userInteractive)
+    private let seekQueue = DispatchQueue(label: "com.whyvaibhav.edgecontrol.seek", qos: .userInteractive)
     private let seekLock = NSLock()
     private var seekProcess: Process?
     private var seekStdin: FileHandle?
+    private var seekStdoutHandle: FileHandle?
+    private var seekHelperReady = false
     private var seekStdoutBuffer = Data()
-    private var pendingToggleCompletion: ((NowPlayingSnapshot) -> Void)?
+    private var nextToggleRequestID: UInt64 = 1
+    private var pendingToggleCompletions: [UInt64: (NowPlayingSnapshot) -> Void] = [:]
     private var _latestNowPlaying = NowPlayingSnapshot()
     public var latestNowPlaying: NowPlayingSnapshot {
         seekLock.lock()
@@ -139,9 +141,6 @@ public final class SystemController {
             }
             if let sym = dlsym(mrHandle, "MRMediaRemoteGetNowPlayingApplicationIsPlaying") {
                 mrGetIsPlaying = unsafeBitCast(sym, to: MRMediaRemoteGetNowPlayingIsPlayingFn.self)
-            }
-            if let sym = dlsym(mrHandle, "MRMediaRemoteSetElapsedTime") {
-                mrSetElapsedTime = unsafeBitCast(sym, to: MRMediaRemoteSetElapsedTimeFn.self)
             }
         }
     }
@@ -264,33 +263,53 @@ public final class SystemController {
     // MARK: - Display Brightness
 
     public func readBrightness() -> Double {
+        brightnessLock.lock()
         var value: Float = Float(cachedBrightness)
+        brightnessLock.unlock()
+
         if let get = dsGetBrightness, get(CGMainDisplayID(), &value) == 0 {
-            cachedBrightness = Double(max(0, min(1, value)))
+            let clamped = Double(max(0, min(1, value)))
+            brightnessLock.lock()
+            cachedBrightness = clamped
+            brightnessLock.unlock()
+            return clamped
         }
-        return cachedBrightness
+        return Double(value)
     }
 
     @discardableResult
     public func adjustBrightness(by delta: Double, postMediaKey: Bool, quarterStep: Bool = false) -> Double {
-        let base = dsSetBrightness != nil ? brightnessTarget : readBrightness()
+        let base: Double
+        if dsSetBrightness != nil {
+            brightnessLock.lock()
+            base = brightnessTarget
+            brightnessLock.unlock()
+        } else {
+            base = readBrightness()
+        }
         let next = max(0, min(1, base + delta))
         if postMediaKey {
             let key: Int32 = delta >= 0 ? NX_KEYTYPE_BRIGHTNESS_UP : NX_KEYTYPE_BRIGHTNESS_DOWN
             postSystemKey(key, quarterStep: quarterStep)
+            brightnessLock.lock()
             cachedBrightness = next
             brightnessTarget = next
+            brightnessLock.unlock()
             return next
         }
         if dsSetBrightness != nil {
+            brightnessLock.lock()
             let start = cachedBrightness
             brightnessTarget = next
+            brightnessLock.unlock()
             smoothRampBrightness(from: start, to: next)
         } else {
             let key: Int32 = delta >= 0 ? NX_KEYTYPE_BRIGHTNESS_UP : NX_KEYTYPE_BRIGHTNESS_DOWN
             postSystemKey(key, quarterStep: quarterStep)
+            brightnessLock.lock()
             cachedBrightness = next
             brightnessTarget = next
+            brightnessLock.unlock()
         }
         return next
     }
@@ -299,15 +318,23 @@ public final class SystemController {
     /// so brightness transitions glide smoothly even when sliding in discrete steps.
     private func smoothRampBrightness(from start: Double, to target: Double) {
         guard let set = dsSetBrightness else { return }
+        brightnessLock.lock()
         brightnessRampToken &+= 1
         let token = brightnessRampToken
+        cachedBrightness = target
+        brightnessLock.unlock()
+
         let steps = 11
         let duration: TimeInterval = 0.11
 
-        cachedBrightness = target
         brightnessQueue.async { [weak self] in
             for i in 1...steps {
-                guard let self, self.brightnessRampToken == token else { return }
+                guard let self else { return }
+                self.brightnessLock.lock()
+                let isCurrent = (self.brightnessRampToken == token)
+                self.brightnessLock.unlock()
+                guard isCurrent else { return }
+
                 let t = Double(i) / Double(steps)
                 let eased = 1.0 - pow(1.0 - t, 2.2) // smooth ease-out
                 let value = start + (target - start) * eased
@@ -326,13 +353,18 @@ public final class SystemController {
         let sel = NSSelectorFromString("brightnessForKeyboard:")
         guard kbClient.responds(to: sel),
               let imp = kbClient.method(for: sel) else {
-            return cachedKeyLight
+            keyLightLock.lock()
+            let val = cachedKeyLight
+            keyLightLock.unlock()
+            return val
         }
         typealias Fn = @convention(c) (AnyObject, Selector, UInt64) -> Float
         let fn = unsafeBitCast(imp, to: Fn.self)
-        let val = fn(kbClient, sel, 1)
-        cachedKeyLight = Double(max(0, min(1, val)))
-        return cachedKeyLight
+        let val = Double(max(0, min(1, fn(kbClient, sel, 1))))
+        keyLightLock.lock()
+        cachedKeyLight = val
+        keyLightLock.unlock()
+        return val
     }
 
     @discardableResult
@@ -340,10 +372,18 @@ public final class SystemController {
         if postMediaKey {
             let key: Int32 = delta >= 0 ? NX_KEYTYPE_ILLUMINATION_UP : NX_KEYTYPE_ILLUMINATION_DOWN
             postSystemKey(key, quarterStep: quarterStep)
-            cachedKeyLight = max(0, min(1, (readKeyLight() ?? cachedKeyLight) + delta))
-            return cachedKeyLight
+            let readVal = readKeyLight()
+            keyLightLock.lock()
+            let base = readVal ?? cachedKeyLight
+            let next = max(0, min(1, base + delta))
+            cachedKeyLight = next
+            keyLightLock.unlock()
+            return next
         }
-        let current = readKeyLight() ?? cachedKeyLight
+        let readVal = readKeyLight()
+        keyLightLock.lock()
+        let current = readVal ?? cachedKeyLight
+        keyLightLock.unlock()
         let next = max(0, min(1, current + delta))
         if let kbClient {
             let sel = NSSelectorFromString("setBrightness:forKeyboard:")
@@ -351,13 +391,17 @@ public final class SystemController {
                 typealias Fn = @convention(c) (AnyObject, Selector, Float, UInt64) -> Bool
                 let fn = unsafeBitCast(imp, to: Fn.self)
                 _ = fn(kbClient, sel, Float(next), 1)
+                keyLightLock.lock()
                 cachedKeyLight = next
+                keyLightLock.unlock()
                 return next
             }
         }
         let key: Int32 = delta >= 0 ? NX_KEYTYPE_ILLUMINATION_UP : NX_KEYTYPE_ILLUMINATION_DOWN
         postSystemKey(key, quarterStep: quarterStep)
+        keyLightLock.lock()
         cachedKeyLight = next
+        keyLightLock.unlock()
         return next
     }
 
@@ -399,28 +443,62 @@ public final class SystemController {
         completion(nil)
     }
 
-    /// Reads current playing state via Apple-signed `seek_helper.swift` (MediaRemote),
+    /// Reads current playing state via the bundled `seek_helper.swift` MediaRemote helper,
     /// toggles play/pause, and reports the updated NowPlayingSnapshot (`isPlaying` + artwork).
+    /// When the helper is still warming up (cold start), toggles once directly so playback
+    /// is never double-toggled.
     public func togglePlayPause(fallbackIsPlaying: Bool, completion: @escaping (NowPlayingSnapshot) -> Void) {
         seekLock.lock()
-        pendingToggleCompletion = completion
+        let isReady = seekHelperReady && (seekProcess?.isRunning == true) && seekStdin != nil
+        var reqID: UInt64 = 0
+        if isReady {
+            reqID = nextToggleRequestID
+            nextToggleRequestID &+= 1
+            pendingToggleCompletions[reqID] = completion
+        }
+        var fallbackSnap = _latestNowPlaying
         seekLock.unlock()
 
-        sendSeekHelperLine("TOGGLE\n")
+        if !isReady {
+            // Warm up helper for subsequent gestures without queuing a second TOGGLE.
+            seekQueue.async { [weak self] in
+                self?.ensureSeekHelperRunning()
+            }
+            playPause()
+            fallbackSnap.isPlaying = !fallbackIsPlaying
+            completion(fallbackSnap)
+            return
+        }
 
-        // Fallback if helper doesn't reply quickly (e.g., no active media session)
-        DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + 0.38) { [weak self] in
+        sendSeekHelperLine("TOGGLE \(reqID)\n")
+
+        // Safety timeout if helper hangs: complete HUD using fallback without re-toggling media.
+        DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + 0.9) { [weak self] in
             guard let self else { return }
             self.seekLock.lock()
-            let cb = self.pendingToggleCompletion
-            self.pendingToggleCompletion = nil
+            let cb = self.pendingToggleCompletions.removeValue(forKey: reqID)
             var snap = self._latestNowPlaying
             self.seekLock.unlock()
             guard let cb else { return }
-            self.playPause()
             snap.isPlaying = !fallbackIsPlaying
             cb(snap)
         }
+    }
+
+    /// Reads current Now Playing metadata without toggling playback.
+    public func fetchNowPlaying(fallbackIsPlaying: Bool, completion: @escaping (NowPlayingSnapshot) -> Void) {
+        seekLock.lock()
+        var snap = _latestNowPlaying
+        seekLock.unlock()
+        fetchIsPlaying { playing in
+            if let playing {
+                snap.isPlaying = playing
+            } else {
+                snap.isPlaying = !fallbackIsPlaying
+            }
+            completion(snap)
+        }
+        refreshNowPlaying()
     }
 
     public func refreshNowPlaying() {
@@ -434,10 +512,9 @@ public final class SystemController {
         postSystemKey(forward ? NX_KEYTYPE_NEXT : NX_KEYTYPE_PREVIOUS)
     }
 
-    /// Continuously scrubs the active media session using the persistent Apple-signed
-    /// `seek_helper.swift` daemon (zero cold-start lag, zero snapbacks).
+    /// Continuously scrubs the active media session using the persistent `seek_helper.swift` daemon.
     public func seekMedia(deltaSeconds: Double) {
-        guard deltaSeconds != 0 else { return }
+        guard deltaSeconds.isFinite, deltaSeconds != 0 else { return }
         let line = String(format: "SEEK %.3f\n", deltaSeconds)
         sendSeekHelperLine(line)
     }
@@ -450,10 +527,17 @@ public final class SystemController {
         seekLock.lock()
         let proc = seekProcess
         let stdin = seekStdin
+        let stdout = seekStdoutHandle
         seekProcess = nil
         seekStdin = nil
+        seekStdoutHandle = nil
+        seekHelperReady = false
+        seekStdoutBuffer.removeAll(keepingCapacity: false)
+        pendingToggleCompletions.removeAll()
         seekLock.unlock()
 
+        stdout?.readabilityHandler = nil
+        try? stdout?.close()
         if let stdin {
             try? stdin.write(contentsOf: Data("QUIT\n".utf8))
             try? stdin.close()
@@ -477,6 +561,19 @@ public final class SystemController {
         }
     }
 
+    /// Now-playing details and slide-to-seek need Apple's developer tools: macOS
+    /// only answers MediaRemote queries from Apple-signed processes such as swift.
+    public static let hasDeveloperTools: Bool = {
+        let probe = Process()
+        probe.executableURL = URL(fileURLWithPath: "/usr/bin/xcode-select")
+        probe.arguments = ["-p"]
+        probe.standardOutput = FileHandle.nullDevice
+        probe.standardError = FileHandle.nullDevice
+        guard (try? probe.run()) != nil else { return false }
+        probe.waitUntilExit()
+        return probe.terminationStatus == 0
+    }()
+
     private func ensureSeekHelperRunning() {
         seekLock.lock()
         if let proc = seekProcess, proc.isRunning, seekStdin != nil {
@@ -485,7 +582,9 @@ public final class SystemController {
         }
         seekLock.unlock()
 
-        guard let helperPath = Bundle.main.path(forResource: "seek_helper", ofType: "swift") else {
+        // Without developer tools, /usr/bin/swift only opens Apple's install dialog.
+        guard Self.hasDeveloperTools,
+              let helperPath = Bundle.main.path(forResource: "seek_helper", ofType: "swift") else {
             return
         }
         let proc = Process()
@@ -496,12 +595,20 @@ public final class SystemController {
         proc.standardInput = inPipe
         proc.standardOutput = outPipe
         proc.standardError = FileHandle.nullDevice
+        let readHandle = outPipe.fileHandleForReading
+
         proc.terminationHandler = { [weak self] terminated in
+            readHandle.readabilityHandler = nil
+            try? readHandle.close()
             guard let self else { return }
             self.seekLock.lock()
             if self.seekProcess === terminated {
                 self.seekProcess = nil
                 self.seekStdin = nil
+                self.seekStdoutHandle = nil
+                self.seekHelperReady = false
+                self.seekStdoutBuffer.removeAll(keepingCapacity: false)
+                self.pendingToggleCompletions.removeAll()
             }
             self.seekLock.unlock()
         }
@@ -509,24 +616,42 @@ public final class SystemController {
         do {
             try proc.run()
         } catch {
+            readHandle.readabilityHandler = nil
+            try? readHandle.close()
+            try? inPipe.fileHandleForWriting.close()
             return
         }
 
         seekLock.lock()
         seekProcess = proc
         seekStdin = inPipe.fileHandleForWriting
+        seekStdoutHandle = readHandle
+        seekHelperReady = false
+        seekStdoutBuffer.removeAll(keepingCapacity: false)
         seekLock.unlock()
 
-        // Parse newline-delimited helper responses (NP / TOGGLED / OK)
-        outPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
+        // Parse newline-delimited helper responses (READY / NP / TOGGLED / OK)
+        readHandle.readabilityHandler = { [weak self] handle in
             let chunk = handle.availableData
-            guard !chunk.isEmpty, let self else { return }
+            if chunk.isEmpty {
+                handle.readabilityHandler = nil
+                return
+            }
+            guard let self else {
+                handle.readabilityHandler = nil
+                return
+            }
             self.handleSeekHelperOutput(chunk)
         }
     }
 
     private func handleSeekHelperOutput(_ chunk: Data) {
         seekLock.lock()
+        if seekStdoutBuffer.count + chunk.count > Self.maxSeekBufferBytes {
+            seekStdoutBuffer.removeAll(keepingCapacity: false)
+            seekLock.unlock()
+            return
+        }
         seekStdoutBuffer.append(chunk)
         var lines: [String] = []
         while let nlIndex = seekStdoutBuffer.firstIndex(of: 0x0A) {
@@ -539,28 +664,48 @@ public final class SystemController {
         seekLock.unlock()
 
         for line in lines {
-            if line.hasPrefix("NP ") {
-                let jsonStr = String(line.dropFirst(3))
-                if let snap = parseNowPlayingJSON(jsonStr) {
-                    seekLock.lock()
-                    _latestNowPlaying = snap
-                    seekLock.unlock()
-                }
-            } else if line.hasPrefix("TOGGLED ") {
-                let jsonStr = String(line.dropFirst(8))
-                let parsed = parseNowPlayingJSON(jsonStr)
+            if line == "READY" {
                 seekLock.lock()
-                if let parsed {
+                seekHelperReady = true
+                seekLock.unlock()
+            } else if line.hasPrefix("NP ") {
+                let jsonStr = String(line.dropFirst(3))
+                seekLock.lock()
+                let existing = _latestNowPlaying
+                if let snap = parseNowPlayingJSON(jsonStr, previous: existing) {
+                    _latestNowPlaying = snap
+                }
+                seekLock.unlock()
+            } else if line.hasPrefix("TOGGLED ") {
+                let rest = String(line.dropFirst(8))
+                var reqID: UInt64?
+                let jsonStr: String
+                if let spaceIdx = rest.firstIndex(of: " "),
+                   let parsedID = UInt64(rest[..<spaceIdx]) {
+                    reqID = parsedID
+                    jsonStr = String(rest[rest.index(after: spaceIdx)...])
+                } else {
+                    jsonStr = rest
+                }
+                seekLock.lock()
+                if let parsed = parseNowPlayingJSON(jsonStr, previous: _latestNowPlaying) {
                     _latestNowPlaying = parsed
                 }
                 let snap = _latestNowPlaying
-                let cb = pendingToggleCompletion
-                pendingToggleCompletion = nil
+                let cb: ((NowPlayingSnapshot) -> Void)?
+                if let reqID {
+                    cb = pendingToggleCompletions.removeValue(forKey: reqID)
+                } else if let firstKey = pendingToggleCompletions.keys.sorted().first {
+                    cb = pendingToggleCompletions.removeValue(forKey: firstKey)
+                } else {
+                    cb = nil
+                }
                 seekLock.unlock()
                 cb?(snap)
             } else if line.hasPrefix("OK ") {
                 let parts = line.split(separator: " ")
-                if parts.count >= 3, let elapsed = Double(parts[1]), let duration = Double(parts[2]) {
+                if parts.count >= 3, let elapsed = Double(parts[1]), let duration = Double(parts[2]),
+                   elapsed.isFinite, duration.isFinite {
                     seekLock.lock()
                     _latestNowPlaying.elapsed = elapsed
                     _latestNowPlaying.duration = duration
@@ -570,7 +715,7 @@ public final class SystemController {
         }
     }
 
-    private func parseNowPlayingJSON(_ jsonStr: String) -> NowPlayingSnapshot? {
+    private func parseNowPlayingJSON(_ jsonStr: String, previous: NowPlayingSnapshot) -> NowPlayingSnapshot? {
         guard let data = jsonStr.data(using: .utf8),
               let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             return nil
@@ -585,6 +730,8 @@ public final class SystemController {
            !b64.isEmpty,
            let imgData = Data(base64Encoded: b64) {
             artwork = NSImage(data: imgData)
+        } else if !title.isEmpty && title == previous.title && artist == previous.artist {
+            artwork = previous.artwork
         }
         return NowPlayingSnapshot(
             title: title,

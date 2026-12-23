@@ -19,7 +19,9 @@ public final class UpdateChecker: ObservableObject {
 
     private enum UpdateError: LocalizedError {
         case downloadFailed
+        case missingChecksum
         case checksumMismatch
+        case untrustedSource
         case extractionFailed(String)
         case bundleNotFound
         case invalidBundle(String)
@@ -27,7 +29,9 @@ public final class UpdateChecker: ObservableObject {
         var errorDescription: String? {
             switch self {
             case .downloadFailed: return "Download failed — try again"
+            case .missingChecksum: return "Update missing integrity checksum"
             case .checksumMismatch: return "Update verification failed"
+            case .untrustedSource: return "Update source is not trusted"
             case .extractionFailed(let detail): return "Unpack failed: \(detail)"
             case .bundleNotFound: return "No app bundle found in update"
             case .invalidBundle(let detail): return "Invalid update: \(detail)"
@@ -35,8 +39,13 @@ public final class UpdateChecker: ObservableObject {
         }
     }
 
-    private static let releaseRepo = "chahat-ji/Edge-Control"
-    private static let defaultBundleID = "com.local.edgecontrol"
+    private static let releaseRepo = "whyvaibhav/Edge-Control"
+    private static let defaultBundleID = "com.whyvaibhav.edgecontrol"
+    private static let allowedDownloadHosts: Set<String> = [
+        "github.com",
+        "objects.githubusercontent.com",
+        "release-assets.githubusercontent.com"
+    ]
 
     @Published public var status: Status = .idle
 
@@ -76,6 +85,45 @@ public final class UpdateChecker: ObservableObject {
         let hex = lower.hasPrefix("sha256:") ? String(lower.dropFirst("sha256:".count)) : lower
         guard hex.count == 64, hex.allSatisfy({ $0.isHexDigit }) else { return nil }
         return hex
+    }
+
+    /// Validates that a download URL uses HTTPS, targets an official GitHub release host,
+    /// and carries the expected archive extension.
+    public static func isAllowedDownloadURL(_ url: URL, expectedExtension: String) -> Bool {
+        guard url.scheme?.lowercased() == "https",
+              let host = url.host?.lowercased(),
+              allowedDownloadHosts.contains(host) else {
+            return false
+        }
+        let ext = url.pathExtension.lowercased()
+        let name = url.lastPathComponent
+        guard !name.isEmpty,
+              name != ".",
+              name != "..",
+              !name.contains("/"),
+              !name.contains("\\"),
+              ext == expectedExtension.lowercased() else {
+            return false
+        }
+        return true
+    }
+
+    /// Validates that a GitHub release page URL uses HTTPS on github.com.
+    public static func isAllowedReleasePageURL(_ url: URL) -> Bool {
+        url.scheme?.lowercased() == "https" && url.host?.lowercased() == "github.com"
+    }
+
+    /// Validates that `CFBundleExecutable` is a safe single path component.
+    public static func isSafeExecutableName(_ name: String) -> Bool {
+        guard !name.isEmpty,
+              name != ".",
+              name != "..",
+              !name.contains("/"),
+              !name.contains("\\"),
+              !name.contains("\0") else {
+            return false
+        }
+        return true
     }
 
     /// Returns true if the running `.app` bundle can be safely replaced in place.
@@ -120,6 +168,12 @@ public final class UpdateChecker: ObservableObject {
         WORKDIR=\(workQ)
         SCRIPT=\(scriptQ)
 
+        cleanup() {
+            rm -rf "$WORKDIR"
+            rm -f "$SCRIPT"
+        }
+        trap cleanup EXIT
+
         # Wait up to ~15s for the current process to exit cleanly
         COUNT=0
         while kill -0 "$PID" 2>/dev/null; do
@@ -138,11 +192,11 @@ public final class UpdateChecker: ObservableObject {
             else
                 # Roll back to the previous app bundle on failure
                 mv "$BACKUP" "$TARGET" 2>/dev/null || true
+                exit 1
             fi
+        else
+            exit 1
         fi
-
-        rm -rf "$WORKDIR"
-        rm -f "$SCRIPT"
 
         open "$TARGET" >/dev/null 2>&1 || true
         """
@@ -178,12 +232,24 @@ public final class UpdateChecker: ObservableObject {
 
             let release = try JSONDecoder().decode(Release.self, from: data)
             if Self.isNewer(remote: release.tag_name, current: currentVersion),
-               let pageURL = URL(string: release.html_url) {
+               let pageURL = URL(string: release.html_url),
+               Self.isAllowedReleasePageURL(pageURL) {
                 let assets = release.assets ?? []
-                let zipAsset = assets.first(where: { $0.name.lowercased().hasSuffix(".zip") })
-                let dmgAsset = assets.first(where: { $0.name.lowercased().hasSuffix(".dmg") })
-                let zipURL = zipAsset.flatMap { URL(string: $0.browser_download_url) }
-                let dmgURL = dmgAsset.flatMap { URL(string: $0.browser_download_url) }
+                let zipAsset = assets.first(where: {
+                    let lower = $0.name.lowercased()
+                    return lower.hasSuffix(".zip") && (lower.contains("edge-control") || lower.contains("edgecontrol"))
+                }) ?? assets.first(where: { $0.name.lowercased().hasSuffix(".zip") })
+                let dmgAsset = assets.first(where: {
+                    let lower = $0.name.lowercased()
+                    return lower.hasSuffix(".dmg") && (lower.contains("edge-control") || lower.contains("edgecontrol"))
+                }) ?? assets.first(where: { $0.name.lowercased().hasSuffix(".dmg") })
+
+                let zipURL = zipAsset
+                    .flatMap { URL(string: $0.browser_download_url) }
+                    .flatMap { Self.isAllowedDownloadURL($0, expectedExtension: "zip") ? $0 : nil }
+                let dmgURL = dmgAsset
+                    .flatMap { URL(string: $0.browser_download_url) }
+                    .flatMap { Self.isAllowedDownloadURL($0, expectedExtension: "dmg") ? $0 : nil }
                 let chosenDigest = zipURL != nil
                     ? Self.parseSHA256Digest(zipAsset?.digest)
                     : Self.parseSHA256Digest(dmgAsset?.digest)
@@ -219,13 +285,28 @@ public final class UpdateChecker: ObservableObject {
             return
         }
 
+        // Validate source URL and require a checksum before downloading anything.
+        let expectedExt = (zipURL != nil) ? "zip" : "dmg"
+        guard Self.isAllowedDownloadURL(downloadURL, expectedExtension: expectedExt) else {
+            status = .error(UpdateError.untrustedSource.errorDescription ?? "Update source is not trusted")
+            return
+        }
+        guard let expectedSHA256 else {
+            status = .error(UpdateError.missingChecksum.errorDescription ?? "Update missing integrity checksum")
+            return
+        }
+
         let currentAppURL = Bundle.main.bundleURL.standardizedFileURL
         let inPlaceAllowed = Self.canReplaceInPlace(appURL: currentAppURL)
 
         // If we cannot replace the running bundle in place (e.g., running from a DMG or read-only dir),
-        // fall back to downloading and opening the DMG for manual install.
+        // fall back to downloading and opening the verified DMG for manual install.
         if !inPlaceAllowed {
-            await downloadAndOpenFallback(version: version, url: dmgURL ?? downloadURL)
+            if let dmgURL, Self.isAllowedDownloadURL(dmgURL, expectedExtension: "dmg") {
+                await downloadAndOpenFallback(version: version, url: dmgURL, expectedSHA256: expectedSHA256)
+            } else {
+                await downloadAndOpenFallback(version: version, url: downloadURL, expectedSHA256: expectedSHA256)
+            }
             return
         }
 
@@ -246,11 +327,9 @@ public final class UpdateChecker: ObservableObject {
                 }
             }
 
-            if let expectedSHA256 {
-                let actualSHA256 = try Self.sha256Hex(of: archiveURL)
-                guard actualSHA256 == expectedSHA256 else {
-                    throw UpdateError.checksumMismatch
-                }
+            let actualSHA256 = try Self.sha256Hex(of: archiveURL)
+            guard actualSHA256 == expectedSHA256 else {
+                throw UpdateError.checksumMismatch
             }
 
             status = .installing(version: version)
@@ -259,8 +338,9 @@ public final class UpdateChecker: ObservableObject {
                 try Self.extractAppBundle(from: archiveURL, workDir: workDir)
             }.value
 
-            // Verify bundle metadata & executable before touching the installed app
-            try Self.verifyAppBundle(at: candidateApp, expectedBundleID: currentBundleID)
+            // Verify bundle metadata, executable path, and code signature (plus Team ID when present)
+            let currentTeamID = Self.codeSigningTeamID(of: currentAppURL)
+            try Self.verifyAppBundle(at: candidateApp, expectedBundleID: currentBundleID, expectedTeamID: currentTeamID)
 
             // Stage the new bundle in the same directory as the running app so `mv` is atomic on the same volume
             let parentDir = currentAppURL.deletingLastPathComponent()
@@ -271,13 +351,10 @@ public final class UpdateChecker: ObservableObject {
             try fm.copyItem(at: candidateApp, to: staged)
             stagedAppURL = staged
 
-            // Best-effort clear of quarantine xattr so Gatekeeper doesn't interrupt relaunch
-            _ = try? Self.runTool("/usr/bin/xattr", arguments: ["-dr", "com.apple.quarantine", staged.path])
+            // Verify the staged copy as well (never strip Gatekeeper quarantine xattrs)
+            try Self.verifyAppBundle(at: staged, expectedBundleID: currentBundleID, expectedTeamID: currentTeamID)
 
-            // Verify the staged copy as well
-            try Self.verifyAppBundle(at: staged, expectedBundleID: currentBundleID)
-
-            let scriptURL = fm.temporaryDirectory.appendingPathComponent("edgecontrol_update_\(token).sh")
+            let scriptURL = fm.temporaryDirectory.appendingPathComponent("edgecontrol_update_\(UUID().uuidString).sh")
             let script = Self.buildSwapScript(
                 pid: ProcessInfo.processInfo.processIdentifier,
                 targetApp: currentAppURL,
@@ -286,8 +363,10 @@ public final class UpdateChecker: ObservableObject {
                 workDir: workDir,
                 scriptFile: scriptURL
             )
-            try script.write(to: scriptURL, atomically: true, encoding: .utf8)
-            try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: scriptURL.path)
+            guard let scriptData = script.data(using: .utf8),
+                  fm.createFile(atPath: scriptURL.path, contents: scriptData, attributes: [.posixPermissions: 0o700]) else {
+                throw UpdateError.extractionFailed("could not create swap script")
+            }
 
             // Launch detached helper process and terminate this instance so it can swap the bundle cleanly
             let process = Process()
@@ -312,25 +391,41 @@ public final class UpdateChecker: ObservableObject {
     }
 
     @MainActor
-    private func downloadAndOpenFallback(version: String, url: URL) async {
+    private func downloadAndOpenFallback(version: String, url: URL, expectedSHA256: String) async {
+        let fm = FileManager.default
+        let tempFile = fm.temporaryDirectory.appendingPathComponent("EdgeControl-\(UUID().uuidString).\(url.pathExtension.lowercased())")
         status = .downloading(version: version, progress: 0.1)
         do {
-            let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
-                ?? URL(fileURLWithPath: NSTemporaryDirectory())
-            let destURL = downloads.appendingPathComponent(url.lastPathComponent)
-            try? FileManager.default.removeItem(at: destURL)
-
-            try await downloadFile(from: url, to: destURL) { [weak self] progress in
+            try await downloadFile(from: url, to: tempFile) { [weak self] progress in
                 Task { @MainActor in
                     guard let self else { return }
                     self.status = .downloading(version: version, progress: progress)
                 }
             }
 
+            let actualSHA256 = try Self.sha256Hex(of: tempFile)
+            guard actualSHA256 == expectedSHA256 else {
+                try? fm.removeItem(at: tempFile)
+                throw UpdateError.checksumMismatch
+            }
+
+            let downloads = fm.urls(for: .downloadsDirectory, in: .userDomainMask).first
+                ?? URL(fileURLWithPath: NSTemporaryDirectory())
+            let baseName = url.lastPathComponent
+            var destURL = downloads.appendingPathComponent(baseName)
+            if fm.fileExists(atPath: destURL.path) {
+                let stem = destURL.deletingPathExtension().lastPathComponent
+                let ext = destURL.pathExtension
+                destURL = downloads.appendingPathComponent("\(stem)-\(UUID().uuidString.prefix(6)).\(ext)")
+            }
+
+            try fm.moveItem(at: tempFile, to: destURL)
             status = .downloaded(destURL)
-            NSWorkspace.shared.open(destURL)
+            NSWorkspace.shared.activateFileViewerSelecting([destURL])
         } catch {
-            status = .error("Download failed — try again")
+            try? fm.removeItem(at: tempFile)
+            let message = (error as? LocalizedError)?.errorDescription ?? "Download failed — try again"
+            status = .error(message)
         }
     }
 
@@ -342,40 +437,22 @@ public final class UpdateChecker: ObservableObject {
         var request = URLRequest(url: url, timeoutInterval: 60)
         request.setValue("EdgeControl/\(currentVersion)", forHTTPHeaderField: "User-Agent")
 
-        let (bytes, response) = try await URLSession.shared.bytes(for: request)
-        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+        let (tempURL, response) = try await URLSession.shared.download(for: request)
+        guard let http = response as? HTTPURLResponse,
+              (200..<300).contains(http.statusCode),
+              let finalURL = response.url,
+              finalURL.scheme?.lowercased() == "https",
+              let host = finalURL.host?.lowercased(),
+              Self.allowedDownloadHosts.contains(host) else {
+            try? FileManager.default.removeItem(at: tempURL)
             throw UpdateError.downloadFailed
         }
 
-        let expectedLength = http.expectedContentLength
-        FileManager.default.createFile(atPath: destinationURL.path, contents: nil)
-        let handle = try FileHandle(forWritingTo: destinationURL)
-        defer { try? handle.close() }
-
-        var buffer = Data()
-        buffer.reserveCapacity(64 * 1024)
-        var received: Int64 = 0
-        var lastReportedProgress: Double = -1
-
-        for try await byte in bytes {
-            buffer.append(byte)
-            received += 1
-            if buffer.count >= 64 * 1024 {
-                try handle.write(contentsOf: buffer)
-                buffer.removeAll(keepingCapacity: true)
-                if expectedLength > 0 {
-                    let progress = min(0.98, Double(received) / Double(expectedLength))
-                    if progress - lastReportedProgress >= 0.02 {
-                        lastReportedProgress = progress
-                        onProgress(progress)
-                    }
-                }
-            }
+        let fm = FileManager.default
+        if fm.fileExists(atPath: destinationURL.path) {
+            try fm.removeItem(at: destinationURL)
         }
-
-        if !buffer.isEmpty {
-            try handle.write(contentsOf: buffer)
-        }
+        try fm.moveItem(at: tempURL, to: destinationURL)
         onProgress(1.0)
     }
 
@@ -460,7 +537,24 @@ public final class UpdateChecker: ObservableObject {
         return nil
     }
 
-    private static func verifyAppBundle(at appURL: URL, expectedBundleID: String) throws {
+    private static func codeSigningTeamID(of appURL: URL) -> String? {
+        guard let result = try? runTool("/usr/bin/codesign", arguments: ["-dv", "--verbose=2", appURL.path]),
+              result.exitCode == 0 else {
+            return nil
+        }
+        let text = String(data: result.stderr, encoding: .utf8) ?? ""
+        for line in text.split(separator: "\n") {
+            if line.hasPrefix("TeamIdentifier=") {
+                let value = line.dropFirst("TeamIdentifier=".count).trimmingCharacters(in: .whitespaces)
+                if !value.isEmpty && value != "not set" {
+                    return value
+                }
+            }
+        }
+        return nil
+    }
+
+    private static func verifyAppBundle(at appURL: URL, expectedBundleID: String, expectedTeamID: String?) throws {
         let infoURL = appURL.appendingPathComponent("Contents/Info.plist")
         guard let data = try? Data(contentsOf: infoURL),
               let info = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else {
@@ -471,18 +565,27 @@ public final class UpdateChecker: ObservableObject {
             throw UpdateError.invalidBundle("bundle identifier mismatch")
         }
 
-        guard let executableName = info["CFBundleExecutable"] as? String else {
-            throw UpdateError.invalidBundle("missing executable entry")
+        guard let executableName = info["CFBundleExecutable"] as? String,
+              isSafeExecutableName(executableName) else {
+            throw UpdateError.invalidBundle("invalid executable entry")
         }
 
-        let executableURL = appURL.appendingPathComponent("Contents/MacOS/\(executableName)")
-        guard FileManager.default.isExecutableFile(atPath: executableURL.path) else {
+        let macOSDir = appURL.appendingPathComponent("Contents/MacOS", isDirectory: true).standardizedFileURL
+        let executableURL = macOSDir.appendingPathComponent(executableName).standardizedFileURL
+        guard executableURL.deletingLastPathComponent() == macOSDir,
+              FileManager.default.isExecutableFile(atPath: executableURL.path) else {
             throw UpdateError.invalidBundle("executable not runnable")
         }
 
         let verifyResult = try runTool("/usr/bin/codesign", arguments: ["--verify", "--deep", "--strict", appURL.path])
         if verifyResult.exitCode != 0 {
             throw UpdateError.invalidBundle("code signature check failed")
+        }
+
+        if let expectedTeamID {
+            guard codeSigningTeamID(of: appURL) == expectedTeamID else {
+                throw UpdateError.invalidBundle("signing team mismatch")
+            }
         }
     }
 

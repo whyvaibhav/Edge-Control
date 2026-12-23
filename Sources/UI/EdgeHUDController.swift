@@ -208,7 +208,11 @@ public final class EdgeHUDController {
     }
 
     private func positionTopMiddle(panel: NSPanel) {
-        guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
+        let mouse = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) })
+            ?? NSScreen.main
+            ?? NSScreen.screens.first
+        guard let screen else { return }
         // Compensate for transparent panel inset so the card rests cleanly 14 pt below the menu bar.
         let origin = Self.topMiddleOrigin(for: panel.frame.size, in: screen.visibleFrame, topPadding: 14 - Self.panelInset)
         panel.setFrameOrigin(origin)
