@@ -1,40 +1,99 @@
-name: Release DMG
+name: Release
+
+# One tag (vX.Y.Z) builds BOTH apps and publishes them on ONE GitHub release:
+#   - Edge-Control-vX.Y.Z.dmg / .zip          (macOS)
+#   - Edge-Control-Windows-vX.Y.Z.exe         (Windows)
+# Both in-app updaters read `releases/latest`, so they must share the release.
+#
+# Push a tag to publish:   git tag v1.4.0 && git push origin v1.4.0
+# Run manually (no tag):   builds both apps and keeps them as workflow artifacts only.
 
 on:
+  push:
+    tags: ['v*']
   workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
-  build-and-release:
-    runs-on: macos-latest
+  check-version:
+    name: Check versions match the tag
+    runs-on: ubuntu-latest
+    outputs:
+      ver: ${{ steps.v.outputs.ver }}
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Extract version
-        id: version
+      - uses: actions/checkout@v4
+      - id: v
+        shell: bash
         run: |
+          MAC_VER=$(grep -A1 CFBundleShortVersionString mac/Config/Info.plist | grep -o '<string>[^<]*' | sed 's/<string>//')
+          WIN_VER=$(tr -d '[:space:]' < windows/VERSION)
+          echo "mac/Config/Info.plist = $MAC_VER"
+          echo "windows/VERSION       = $WIN_VER"
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            echo "ver=${GITHUB_REF#refs/tags/v}" >> "$GITHUB_OUTPUT"
+            TAG_VER="${GITHUB_REF#refs/tags/v}"
+            echo "tag                   = $TAG_VER"
+            if [[ "$MAC_VER" != "$TAG_VER" || "$WIN_VER" != "$TAG_VER" ]]; then
+              echo "::error::Tag v$TAG_VER does not match mac ($MAC_VER) and windows ($WIN_VER) versions. Bump mac/Config/Info.plist and windows/VERSION first."
+              exit 1
+            fi
+            echo "ver=$TAG_VER" >> "$GITHUB_OUTPUT"
           else
-            echo "ver=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Config/Info.plist)" >> "$GITHUB_OUTPUT"
+            echo "ver=$MAC_VER" >> "$GITHUB_OUTPUT"
           fi
 
+  mac:
+    name: Build macOS (DMG + ZIP)
+    needs: check-version
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: mac
+    steps:
+      - uses: actions/checkout@v4
       - name: Run tests
         run: swift test
-
       - name: Build Edge Control.app & DMG
         run: |
           chmod +x scripts/build_app.sh scripts/build_dmg.sh
-          ./scripts/build_dmg.sh "${{ steps.version.outputs.ver }}"
+          ./scripts/build_dmg.sh "${{ needs.check-version.outputs.ver }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac
+          path: |
+            mac/build/Edge-Control-v${{ needs.check-version.outputs.ver }}.dmg
+            mac/build/Edge-Control-v${{ needs.check-version.outputs.ver }}.zip
 
-      - name: Upload DMG & ZIP to GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+  windows:
+    name: Build Windows (EXE)
+    needs: check-version
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build, test and package
+        shell: powershell
+        working-directory: windows
+        run: ./build.ps1 -Version "${{ needs.check-version.outputs.ver }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: windows/dist/Edge-Control-Windows-v${{ needs.check-version.outputs.ver }}.exe
+
+  publish:
+    name: Publish GitHub release
+    needs: [check-version, mac, windows]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
           files: |
-            build/Edge-Control-v${{ steps.version.outputs.ver }}.dmg
-            build/Edge-Control-v${{ steps.version.outputs.ver }}.zip
+            artifacts/Edge-Control-v${{ needs.check-version.outputs.ver }}.dmg
+            artifacts/Edge-Control-v${{ needs.check-version.outputs.ver }}.zip
+            artifacts/Edge-Control-Windows-v${{ needs.check-version.outputs.ver }}.exe

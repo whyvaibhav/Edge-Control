@@ -1,6 +1,14 @@
-.build/
-.swiftpm/
-build/
+# OS / editor noise (per-app build output is ignored by mac/.gitignore and windows/.gitignore)
 .DS_Store
-*.xcuserdata
-*.xcworkspace
+Thumbs.db
+desktop.ini
+.vs/
+.vscode/
+.idea/
+
+# Build output (also covers stray top-level builds)
+/dist/
+/build/
+
+# Swift build cache from the old layout
+.build/
