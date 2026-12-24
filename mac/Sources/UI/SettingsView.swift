@@ -20,7 +20,7 @@ struct SettingsView: View {
                     Image(systemName: "chevron.left")
                         .font(.system(size: 12, weight: .semibold))
                         .frame(width: 28, height: 28)
-                        .glassCard(cornerRadius: 999)
+                        .card(cornerRadius: 999)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Back")
@@ -41,15 +41,12 @@ struct SettingsView: View {
             .pickerStyle(.segmented)
             .labelsHidden()
 
-            if live.settingsTab != .app {
-                InteractiveTrackpadMap(settings: settings, live: live)
-            }
-
-            ZStack(alignment: .top) {
-                ScrollView(.vertical, showsIndicators: false) {
+            ScrollView(.vertical, showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 11) {
                         switch live.settingsTab {
                         case .edges:
+                        TrackpadView(settings: settings, live: live, compact: true)
+                            .frame(height: 150)
                         // Top quick action: Configure corners
                         Button(action: onOpenCorners) {
                             HStack(spacing: 10) {
@@ -75,19 +72,17 @@ struct SettingsView: View {
                             }
                             .padding(.horizontal, 12)
                             .padding(.vertical, 9)
-                            .glassCard(cornerRadius: 14)
+                            .card(cornerRadius: 14)
                         }
                         .buttonStyle(.plain)
 
-                        CapsuleSlider(
-                            icon: "arrow.left.and.right",
+                        SliderRow(
                             title: "Edge width",
                             valueText: "\(Int(round(settings.edgeWidthPercent)))%",
                             value: $settings.edgeWidthPercent,
                             range: 2...15
                         )
-                        CapsuleSlider(
-                            icon: "waveform.path.ecg",
+                        SliderRow(
                             title: "Sensitivity",
                             valueText: String(format: "%.1f×", settings.sensitivity),
                             value: $settings.sensitivity,
@@ -118,7 +113,7 @@ struct SettingsView: View {
                             divider
                             toggleRow(title: "Bottom edge", subtitle: settings.swapTopBottom ? "Keyboard backlight" : "Media strip", isOn: $settings.bottomEnabled)
                         }
-                        .glassCard(cornerRadius: 14)
+                        .card(cornerRadius: 14)
 
                         case .touch:
                         sectionLabel("Palm Rejection")
@@ -137,10 +132,9 @@ struct SettingsView: View {
                                 .frame(width: 118)
                             }
                         }
-                        .glassCard(cornerRadius: 14)
+                        .card(cornerRadius: 14)
                         if settings.palmRejectionEnabled {
-                            CapsuleSlider(
-                                icon: "hand.raised.fill",
+                            SliderRow(
                                 title: "Palm size limit",
                                 valueText: settings.palmSizeThreshold < 1.3 ? "Strict" : settings.palmSizeThreshold <= 2.0 ? "Normal" : "Relaxed",
                                 value: $settings.palmSizeThreshold,
@@ -172,15 +166,14 @@ struct SettingsView: View {
                             divider
                             toggleRow(title: "Rolling tick sound", subtitle: "Subtle iOS-style click on each step", isOn: $settings.tickSoundEnabled)
                         }
-                        .glassCard(cornerRadius: 14)
+                        .card(cornerRadius: 14)
 
                         case .app:
                         sectionLabel("Media & HUD")
                         VStack(spacing: 0) {
                             toggleRow(title: "Slide to seek", subtitle: "Scrub media edge instead of skip", isOn: $settings.slideToSeek)
                             if settings.slideToSeek {
-                                CapsuleSlider(
-                                    icon: "arrow.left.and.right",
+                                SliderRow(
                                     title: "Seek range",
                                     valueText: "\(Int(round(settings.seekSecondsPerSwipe)))s",
                                     value: $settings.seekSecondsPerSwipe,
@@ -235,7 +228,7 @@ struct SettingsView: View {
                                 .frame(width: 100)
                             }
                         }
-                        .glassCard(cornerRadius: 14)
+                        .card(cornerRadius: 14)
 
                         sectionLabel("General & Software Update")
                         VStack(spacing: 0) {
@@ -288,7 +281,7 @@ struct SettingsView: View {
                             .padding(.horizontal, 12)
                             .padding(.vertical, 9)
                         }
-                        .glassCard(cornerRadius: 14)
+                        .card(cornerRadius: 14)
 
                         // Developer credits footer
                         VStack(spacing: 4) {
@@ -306,10 +299,6 @@ struct SettingsView: View {
                     .padding(.top, 10)
                     .padding(.bottom, 8)
                 }
-
-                // Smooth fade separating the trackpad preview and scrolling menu
-                SettingsTopFade()
-            }
         }
     }
 
@@ -411,7 +400,7 @@ struct CornerPickerView: View {
                     Image(systemName: "chevron.left")
                         .font(.system(size: 12, weight: .semibold))
                         .frame(width: 28, height: 28)
-                        .glassCard(cornerRadius: 999)
+                        .card(cornerRadius: 999)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Back")
@@ -446,8 +435,8 @@ struct CornerPickerView: View {
                     .foregroundStyle(EdgeControlTheme.accent)
                     .frame(width: 22)
 
-                Text(corner.label.uppercased())
-                    .font(.system(size: 10, weight: .bold))
+                Text(corner.label)
+                    .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.secondary)
 
                 Spacer()
@@ -497,7 +486,7 @@ struct CornerPickerView: View {
         }
         .padding(11)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .glassCard(cornerRadius: 14)
+        .card(cornerRadius: 14)
     }
 
     private func chooseApp(for corner: TrackpadCorner) {

@@ -358,7 +358,7 @@ public enum BackdropStyle: String, CaseIterable, Identifiable {
 
     public var label: String {
         switch self {
-        case .ribbons: return "Ribbons"
+        case .ribbons: return "Solid"
         case .wallpaper: return "Wallpaper"
         }
     }
