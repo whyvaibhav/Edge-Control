@@ -15,9 +15,11 @@ private final class AccessibilityGuideModel: ObservableObject {
 
     func startAutoPlay() {
         stopAutoPlay()
+        // The slideshow only advances by hand when motion is reduced.
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
         timer = Timer.scheduledTimer(withTimeInterval: 3.4, repeats: true) { [weak self] _ in
             guard let self else { return }
-            withAnimation(.easeInOut(duration: 0.24)) {
+            withMotion(.easeInOut(duration: 0.24)) {
                 self.stepIndex = (self.stepIndex + 1) % Self.stepCount
             }
         }
@@ -30,7 +32,7 @@ private final class AccessibilityGuideModel: ObservableObject {
 
     func select(_ index: Int) {
         stopAutoPlay()
-        withAnimation(.easeInOut(duration: 0.2)) {
+        withMotion(.easeInOut(duration: 0.2)) {
             stepIndex = (index + Self.stepCount) % Self.stepCount
         }
     }
@@ -39,7 +41,7 @@ private final class AccessibilityGuideModel: ObservableObject {
     func prev() { select(stepIndex - 1) }
 
     func replay() {
-        withAnimation(.easeInOut(duration: 0.2)) {
+        withMotion(.easeInOut(duration: 0.2)) {
             stepIndex = 0
         }
         startAutoPlay()
@@ -199,6 +201,7 @@ struct AccessibilityGuideView: View {
         .frame(width: 600)
         .background(Color(red: 0.09, green: 0.10, blue: 0.13))
         .onAppear {
+            guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
             withAnimation(.easeInOut(duration: 1.0).repeatForever(autoreverses: true)) {
                 model.pulse = true
             }

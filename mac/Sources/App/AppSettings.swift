@@ -392,7 +392,9 @@ public final class AppSettings: ObservableObject {
 
     // Palm & touch area
     @AppStorage("palmRejectionEnabled") public var palmRejectionEnabled = true
-    @AppStorage("palmSizeThreshold") public var palmSizeThreshold = 1.6
+    @AppStorage("palmSizeThreshold") public var palmSizeThreshold = 2.0
+    @AppStorage("typingGuardEnabled") public var typingGuardEnabled = true
+    @AppStorage("lastHapticStrength") public var lastHapticStrengthRaw = HapticStrength.strong.rawValue
 
     // Media strip
     @AppStorage("slideToSeek") public var slideToSeek = false
@@ -437,6 +439,16 @@ public final class AppSettings: ObservableObject {
     public var hapticStrength: HapticStrength {
         get { HapticStrength(rawValue: hapticStrengthRaw) ?? .strong }
         set { hapticStrengthRaw = newValue.rawValue; objectWillChange.send() }
+    }
+
+    /// Quick on/off that remembers the chosen strength.
+    public func toggleHaptics() {
+        if hapticStrength == .off {
+            hapticStrength = HapticStrength(rawValue: lastHapticStrengthRaw) ?? .strong
+        } else {
+            lastHapticStrengthRaw = hapticStrengthRaw
+            hapticStrength = .off
+        }
     }
 
     public var hudStyle: HUDStyle {
@@ -580,12 +592,6 @@ public final class AppSettings: ObservableObject {
         }
     }
 
-    public func cycleHaptics() {
-        let all = HapticStrength.allCases
-        let idx = all.firstIndex(of: hapticStrength) ?? 0
-        hapticStrength = all[(idx + 1) % all.count]
-    }
-
     public init() {}
 }
 
@@ -595,10 +601,18 @@ public enum PanelRoute {
     case corners
 }
 
+public enum SettingsTab: String, CaseIterable, Identifiable {
+    case edges, touch, app
+
+    public var id: String { rawValue }
+    public var label: String { rawValue.capitalized }
+}
+
 public final class LiveState: ObservableObject {
     public static let shared = LiveState()
 
     @Published public var panelRoute: PanelRoute = .main
+    @Published public var settingsTab: SettingsTab = .edges
 
     @Published public var accessibilityGranted = false
     @Published public var volumeLevel: Double = 0.5

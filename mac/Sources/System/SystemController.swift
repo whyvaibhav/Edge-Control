@@ -569,10 +569,22 @@ public final class SystemController {
         probe.arguments = ["-p"]
         probe.standardOutput = FileHandle.nullDevice
         probe.standardError = FileHandle.nullDevice
+        // Not waitUntilExit(): it spins the run loop, and SwiftUI reading this value
+        // again from that loop traps inside the one-time initialiser.
+        let done = DispatchSemaphore(value: 0)
+        probe.terminationHandler = { _ in done.signal() }
         guard (try? probe.run()) != nil else { return false }
-        probe.waitUntilExit()
+        done.wait()
         return probe.terminationStatus == 0
     }()
+
+    /// Opens Apple's installer for the Command Line Tools.
+    public static func installDeveloperTools() {
+        let installer = Process()
+        installer.executableURL = URL(fileURLWithPath: "/usr/bin/xcode-select")
+        installer.arguments = ["--install"]
+        try? installer.run()
+    }
 
     private func ensureSeekHelperRunning() {
         seekLock.lock()

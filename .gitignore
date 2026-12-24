@@ -1,4 +1,4 @@
-# OS / editor noise (per-app build output is ignored by mac/.gitignore and windows/.gitignore)
+# OS / editor noise (Mac build output is ignored by mac/.gitignore)
 .DS_Store
 Thumbs.db
 desktop.ini

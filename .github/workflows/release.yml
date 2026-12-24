@@ -1,12 +1,11 @@
 name: Release
 
-# One tag (vX.Y.Z) builds BOTH apps and publishes them on ONE GitHub release:
+# One tag (vX.Y.Z) builds the Mac app and publishes it on a GitHub release:
 #   - Edge-Control-vX.Y.Z.dmg / .zip          (macOS)
-#   - Edge-Control-Windows-vX.Y.Z.exe         (Windows)
-# Both in-app updaters read `releases/latest`, so they must share the release.
+# The in-app updater reads `releases/latest`.
 #
 # Push a tag to publish:   git tag v1.4.0 && git push origin v1.4.0
-# Run manually (no tag):   builds both apps and keeps them as workflow artifacts only.
+# Run manually (no tag):   builds the app and keeps it as workflow artifacts only.
 
 on:
   push:
@@ -18,7 +17,7 @@ permissions:
 
 jobs:
   check-version:
-    name: Check versions match the tag
+    name: Check version matches the tag
     runs-on: ubuntu-latest
     outputs:
       ver: ${{ steps.v.outputs.ver }}
@@ -28,14 +27,12 @@ jobs:
         shell: bash
         run: |
           MAC_VER=$(grep -A1 CFBundleShortVersionString mac/Config/Info.plist | grep -o '<string>[^<]*' | sed 's/<string>//')
-          WIN_VER=$(tr -d '[:space:]' < windows/VERSION)
           echo "mac/Config/Info.plist = $MAC_VER"
-          echo "windows/VERSION       = $WIN_VER"
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             TAG_VER="${GITHUB_REF#refs/tags/v}"
             echo "tag                   = $TAG_VER"
-            if [[ "$MAC_VER" != "$TAG_VER" || "$WIN_VER" != "$TAG_VER" ]]; then
-              echo "::error::Tag v$TAG_VER does not match mac ($MAC_VER) and windows ($WIN_VER) versions. Bump mac/Config/Info.plist and windows/VERSION first."
+            if [[ "$MAC_VER" != "$TAG_VER" ]]; then
+              echo "::error::Tag v$TAG_VER does not match the Mac version ($MAC_VER). Bump mac/Config/Info.plist first."
               exit 1
             fi
             echo "ver=$TAG_VER" >> "$GITHUB_OUTPUT"
@@ -54,6 +51,32 @@ jobs:
       - uses: actions/checkout@v4
       - name: Run tests
         run: swift test
+      # Optional: add these secrets to ship a signed, notarized app. Without them
+      # the build is ad-hoc signed, as before.
+      - name: Set up Developer ID signing
+        env:
+          CERT_P12: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          SIGN_ID: ${{ secrets.MACOS_SIGN_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          [[ -z "$CERT_P12" ]] && exit 0
+          KEYCHAIN="$RUNNER_TEMP/sign.keychain-db"
+          KEYCHAIN_PASSWORD="$(uuidgen)"
+          echo "$CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 3600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/cert.p12" -k "$KEYCHAIN" -P "$CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" > /dev/null
+          security list-keychains -d user -s "$KEYCHAIN"
+          rm "$RUNNER_TEMP/cert.p12"
+          xcrun notarytool store-credentials edgecontrol --keychain "$KEYCHAIN" \
+            --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD"
+          echo "SIGN_IDENTITY=$SIGN_ID" >> "$GITHUB_ENV"
+          echo "NOTARY_PROFILE=edgecontrol" >> "$GITHUB_ENV"
       - name: Build Edge Control.app & DMG
         run: |
           chmod +x scripts/build_app.sh scripts/build_dmg.sh
@@ -65,24 +88,9 @@ jobs:
             mac/build/Edge-Control-v${{ needs.check-version.outputs.ver }}.dmg
             mac/build/Edge-Control-v${{ needs.check-version.outputs.ver }}.zip
 
-  windows:
-    name: Build Windows (EXE)
-    needs: check-version
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Build, test and package
-        shell: powershell
-        working-directory: windows
-        run: ./build.ps1 -Version "${{ needs.check-version.outputs.ver }}"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: windows
-          path: windows/dist/Edge-Control-Windows-v${{ needs.check-version.outputs.ver }}.exe
-
   publish:
     name: Publish GitHub release
-    needs: [check-version, mac, windows]
+    needs: [check-version, mac]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
@@ -96,4 +104,3 @@ jobs:
           files: |
             artifacts/Edge-Control-v${{ needs.check-version.outputs.ver }}.dmg
             artifacts/Edge-Control-v${{ needs.check-version.outputs.ver }}.zip
-            artifacts/Edge-Control-Windows-v${{ needs.check-version.outputs.ver }}.exe

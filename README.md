@@ -9,16 +9,13 @@ This is a modified version of [Edge Control by chahat-ji](https://github.com/cha
 **Turn the edges and corners of your laptop trackpad into tactile controls.**  
 Slide the right edge for volume, the left for brightness, swipe the media strip to seek or skip, and double-tap any corner for shortcuts.
 
-Small native apps for **macOS** and **Windows**.
+A small native app for **macOS**.
 
 <br>
 
 [![Download for macOS](https://img.shields.io/badge/Download_for_macOS-.dmg_(v1.4.0)-000000?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/whyvaibhav/Edge-Control/releases/latest)
-&nbsp;&nbsp;
-[![Download for Windows](https://img.shields.io/badge/Download_for_Windows-.exe_(v1.4.0)-0078D4?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/whyvaibhav/Edge-Control/releases/latest)
 
 [![macOS 13+](https://img.shields.io/badge/macOS-13.0%2B-333333?style=flat-square)](mac/README.md)
-[![Windows 10/11](https://img.shields.io/badge/Windows-10%2F11_(Precision_Touchpad)-0078D4?style=flat-square)](windows/README.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue?style=flat-square)](LICENSE)
 
 </div>
@@ -31,24 +28,24 @@ Small native apps for **macOS** and **Windows**.
 |---|---|---|
 | **Left edge** | Slide up / down | **Display Brightness** *(swappable with Volume)* |
 | **Right edge** | Slide up / down | **System Volume** *(swappable with Brightness)* |
-| **Top edge** *(macOS)* | Slide left / right | **Keyboard Backlight** |
+| **Top edge** | Slide left / right | **Keyboard Backlight** |
 | **Bottom edge** *(Media Strip)* | Slide / swipe / tap | **Slide to seek**, swipe left/right to **skip track**, tap middle to **play/pause** *(can swap with top edge)* |
-| **4 Corners** | Double-tap | **Configurable shortcuts** — Mute, Play/Pause, Next/Previous, Lock Screen, Screenshot, Dark Mode, Mission Control / Task View, Show Desktop, **custom keyboard shortcuts**, **open URL / app** *(Windows)*, and more |
+| **4 Corners** | Double-tap | **Configurable shortcuts** — Mute, Play/Pause, Next/Previous, Lock Screen, Screenshot, Dark Mode, Mission Control, Show Desktop, **custom keyboard shortcuts**, **open URL / app**, and more |
 
 ### Highlights
-- **Strict Edge-Start & Palm Rejection** — Only triggers when a fresh touch lands inside the edge strip (`6%` default, adjustable `2%–15%`). Normal touchpad scrolling, tapping, and resting palms are ignored.
+- **Strict Edge-Start & Palm Rejection** — Only triggers when a fresh touch lands inside the edge strip (`6%` default, adjustable `2%–15%`). Normal trackpad scrolling, tapping, and resting palms are ignored, as are touches that land just after a key press.
 - **Cursor Freeze While Sliding** — Keeps your pointer still while adjusting volume, brightness, or seeking.
-- **Crisp Feedback** — Clean **top-middle HUD** with album art & seek bar, a subtle synthesized iOS-style **rolling tick sound** (toggleable), and **Force Touch haptics** on macOS (`MTActuator`, strong by default with a boundary thud at `0%` / `100%`).
-- **Menu Bar / System Tray App** — Lives quietly in the background. Close the settings window anytime and Edge Control keeps running.
+- **Crisp Feedback** — Clean **top-middle HUD** with album art & seek bar, a subtle synthesized iOS-style **rolling tick sound** (toggleable), and **Force Touch haptics** (`MTActuator`, strong by default with a boundary thud at `0%` / `100%`).
+- **Menu Bar App** — Lives quietly in the background. Close the settings window anytime and Edge Control keeps running.
 - **Built-in Auto-Updater** — Downloads verified updates straight from GitHub Releases and swaps the app in place without losing your settings.
 
 ---
 
 ## Download & Install
 
-Pick your platform below and grab the latest build from [**GitHub Releases**](https://github.com/whyvaibhav/Edge-Control/releases/latest).
+Grab the latest build from [**GitHub Releases**](https://github.com/whyvaibhav/Edge-Control/releases/latest).
 
-### 🍎 macOS (13.0+)
+### macOS (13.0+)
 
 1. Download **`Edge-Control-vX.Y.Z.dmg`** from the [latest release](https://github.com/whyvaibhav/Edge-Control/releases/latest).
 2. Open the `.dmg` and drag **Edge Control.app** into your **Applications** folder.
@@ -64,40 +61,8 @@ Pick your platform below and grab the latest build from [**GitHub Releases**](ht
 
 ---
 
-### 🪟 Windows (10 / 11)
-
-> **Requirement:** A **Windows Precision Touchpad** *(check **Settings → Bluetooth & devices → Touchpad** — it should say "Your PC has a precision touchpad")*. Older non-precision Synaptics/Elan drivers are not supported.
-
-1. Download **`Edge-Control-Windows-vX.Y.Z.exe`** from the [latest release](https://github.com/whyvaibhav/Edge-Control/releases/latest).
-2. Move it to a **folder you own** (for example, `Documents\Edge Control` or your Desktop — **avoid `Program Files`** so the built-in updater can update it in place).
-3. Double-click **`Edge-Control-Windows-vX.Y.Z.exe`** — no installer required.
-4. **First launch (SmartScreen):** Because the exe is not code-signed, Windows SmartScreen may show a warning. Click **More info → Run anyway**.
-5. The settings window opens and an icon appears in the **system tray** (notification area):
-   - **Left-click** the tray icon to open settings.
-   - **Right-click** for **Open Edge Control**, **Enabled** (pause/resume), and **Quit**.
-   - *(Optional)* Turn on **Start with Windows** in Settings to launch quietly in the background on login.
-
----
-
-## Platform Comparison
-
-| | macOS | Windows |
-|---|---|---|
-| Folder | [`mac/`](mac) | [`windows/`](windows) |
-| Stack | Swift 5.9 · SwiftUI · AppKit | C# 5 · WPF · .NET Framework 4.8 |
-| Asset | `Edge-Control-vX.Y.Z.dmg` | `Edge-Control-Windows-vX.Y.Z.exe` |
-| Keyboard backlight | Yes (top edge) | No *(no general Windows API)* |
-| Haptic feedback | Yes (`MTActuator` Force Touch) | No *(no general Windows API)* |
-| Rolling tick sound | Yes | Yes |
-| Top-middle HUD | Native HUD + Liquid-Glass fallback | Windows-themed HUD (light/dark + accent) |
-| Auto-updater | Checks on launch + manual in Settings | Checks 15 s after launch + every 6 h + manual |
-| More details | [mac/README.md](mac/README.md) | [windows/README.md](windows/README.md) |
-
----
-
 ## Build from Source
 
-### macOS
 Requires macOS 13+ and Swift 5.9+ (Command Line Tools or Xcode):
 ```bash
 git clone https://github.com/whyvaibhav/Edge-Control.git
@@ -110,47 +75,39 @@ cd Edge-Control/mac
 ./scripts/build_dmg.sh
 ```
 
-### Windows
-No SDK needed — uses the C# compiler built into Windows:
-```powershell
-git clone https://github.com/whyvaibhav/Edge-Control.git
-cd Edge-Control\windows
-powershell -ExecutionPolicy Bypass -File build.ps1
-```
-Output is written to `windows\dist\EdgeControl.exe` and `windows\dist\Edge-Control-Windows-vX.Y.Z.exe`.
-
----
-
 ## Repository Layout
 
 ```
 .
 ├── mac/          macOS app (Swift Package), scripts, DMG
-├── windows/      Windows app (C# / WPF), unit tests, build script, VERSION
-├── .github/      Issue templates & dual-platform release workflow
+├── .github/      Issue templates & release workflow
 ├── LICENSE       MIT License
 └── README.md
 ```
 
-## Releasing (Both Apps, One Tag)
+## Releasing
 
-Both in-app updaters read `releases/latest`, so releases always ship both apps under one version tag:
+The in-app updater reads `releases/latest`.
 
-1. Bump **`mac/Config/Info.plist`** (`CFBundleShortVersionString` & `CFBundleVersion`) and **`windows/VERSION`** to the same `X.Y.Z`.
+1. Bump **`mac/Config/Info.plist`** (`CFBundleShortVersionString` & `CFBundleVersion`) to `X.Y.Z`.
 2. Commit, tag, and push:
    ```bash
    git tag vX.Y.Z
    git push origin main vX.Y.Z
    ```
-3. The **Release** workflow verifies version parity, builds both apps in parallel, and publishes `Edge-Control-vX.Y.Z.dmg`, `Edge-Control-vX.Y.Z.zip`, and `Edge-Control-Windows-vX.Y.Z.exe` to a single GitHub Release. *(Running the workflow manually from Actions builds both without publishing.)*
+3. The **Release** workflow checks the version, runs the tests, builds the app, and publishes `Edge-Control-vX.Y.Z.dmg` and `Edge-Control-vX.Y.Z.zip` to a GitHub Release. *(Running the workflow manually from Actions builds without publishing.)*
 
-> Don't rename release assets — macOS picks the first `.zip`/`.dmg` and Windows matches `Edge-Control-Windows-*.exe`.
+> Don't rename release assets: the updater picks the first `.zip`/`.dmg`.
+
+### Optional: signed and notarized builds
+
+With an Apple Developer account, add these repository secrets and the workflow signs and notarizes the app: `MACOS_CERT_P12_BASE64`, `MACOS_CERT_PASSWORD`, `MACOS_SIGN_IDENTITY`, `APPLE_ID`, `APPLE_TEAM_ID`, `APPLE_APP_PASSWORD`. Without them the build is ad-hoc signed.
 
 ---
 
 ## Contributing & Support
 
-- [Report a bug](https://github.com/whyvaibhav/Edge-Control/issues/new?template=bug_report.md) · [Request a feature](https://github.com/whyvaibhav/Edge-Control/issues/new?template=feature_request.md) — please mention whether you're on **macOS** or **Windows**.
+- [Report a bug](https://github.com/whyvaibhav/Edge-Control/issues/new?template=bug_report.md) · [Request a feature](https://github.com/whyvaibhav/Edge-Control/issues/new?template=feature_request.md).
 
 ## Credits & License
 

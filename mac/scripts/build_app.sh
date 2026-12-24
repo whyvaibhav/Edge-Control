@@ -38,7 +38,11 @@ if [[ "$CONFIG" == "release" ]]; then
 fi
 
 SIGN_IDENTITY="${SIGN_IDENTITY:--}"
-codesign --force --deep --options runtime --sign "$SIGN_IDENTITY" \
+TIMESTAMP=()
+if [[ "$SIGN_IDENTITY" != "-" ]]; then
+    TIMESTAMP=(--timestamp) # required for notarization
+fi
+codesign --force --deep --options runtime ${TIMESTAMP[@]+"${TIMESTAMP[@]}"} --sign "$SIGN_IDENTITY" \
     --entitlements "$ROOT_DIR/Config/EdgeControl.entitlements" \
     "$APP_BUNDLE"
 

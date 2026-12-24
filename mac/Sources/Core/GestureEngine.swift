@@ -6,6 +6,7 @@ public struct TouchSample {
     public let x: Float
     public let y: Float
     public let state: MTTouchState
+    public var size: Float = 0
 }
 
 /// Core single-finger edge, media strip, and corner double-tap recognizer.
@@ -24,6 +25,8 @@ public final class GestureEngine {
     private var trackedID: Int32 = -1
     private var ignoredID: Int32 = -1
     private var activeEdge: TrackpadEdge?
+    private var peakSize: Float = 0
+    private var didStep = false
     private var startX: Float = 0
     private var startY: Float = 0
     private var lastX: Float = 0
@@ -48,7 +51,6 @@ public final class GestureEngine {
     private static let doubleTapInterval: TimeInterval = 0.40
     private static let tapMoveTolerance: Float = 0.06
     private static let mediaSwipeThreshold: Float = 0.14
-    private static let slideEngageThreshold: Float = 0.016
     private static let minTickInterval: TimeInterval = 0.032
 
     public init(
@@ -201,7 +203,12 @@ public final class GestureEngine {
         }
 
         // Palm size rejection (checked at touch-down and continuously)
-        if settings.palmRejectionEnabled && c.size > Float(settings.palmSizeThreshold) {
+        if settings.palmRejectionEnabled && PalmFilter.isPalm(
+            size: c.size,
+            majorAxis: c.majorAxis,
+            minorAxis: c.minorAxis,
+            limit: Float(settings.palmSizeThreshold)
+        ) {
             if trackedID != -1 { endCurrentTouch() }
             ignoredID = id
             return
@@ -211,7 +218,8 @@ public final class GestureEngine {
             id: id,
             x: c.normalized.position.x,
             y: c.normalized.position.y,
-            state: state
+            state: state,
+            size: c.size
         )
 
         if trackedID == -1 {
@@ -255,7 +263,15 @@ public final class GestureEngine {
             return
         }
 
+        if settings.typingGuardEnabled,
+           CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .keyDown) < PalmFilter.typingCooldown {
+            ignoredID = t.id
+            return
+        }
+
         trackedID = t.id
+        peakSize = t.size
+        didStep = false
         activeEdge = edge
         startX = t.x
         startY = t.y
@@ -279,6 +295,7 @@ public final class GestureEngine {
         let dy = t.y - lastY
         lastX = t.x
         lastY = t.y
+        peakSize = max(peakSize, t.size)
 
         guard let edge = activeEdge else { return }
 
@@ -287,14 +304,12 @@ public final class GestureEngine {
 
         if !engagedSlide {
             let movement = max(abs(totalDX), abs(totalDY))
-            guard movement >= Self.slideEngageThreshold else { return }
-
-            // Must move predominantly ALONG the edge, not inward toward the trackpad center
-            guard Self.isMovingAlongEdge(edge, dx: totalDX, dy: totalDY) else {
+            if ProcessInfo.processInfo.systemUptime - touchStartTime > PalmFilter.restTimeout {
                 ignoredID = trackedID
                 endCurrentTouch()
                 return
             }
+            guard movement >= PalmFilter.engageThreshold else { return }
 
             let flags = Self.currentModifierFlags()
             guard Self.passesModifierGuard(settings.modifierGuard, flags: flags) else {
@@ -309,6 +324,20 @@ public final class GestureEngine {
                 cursorLocker.lock(hideCursor: true)
                 didLockCursor = true
             }
+        }
+
+        // Until the first step, watch for a hand rolling off. Afterwards a real
+        // slide is under way and its pressure is free to vary.
+        if !didStep && settings.palmRejectionEnabled && PalmFilter.isLiftingOff(size: t.size, peak: peakSize) {
+            ignoredID = trackedID
+            endCurrentTouch()
+            return
+        }
+
+        if PalmFilter.hasLeftEdge(edge, x: t.x, y: t.y, edgeWidth: Float(settings.edgeWidthPercent / 100.0)) {
+            ignoredID = trackedID
+            endCurrentTouch()
+            return
         }
 
         let flags = Self.currentModifierFlags()
@@ -591,6 +620,7 @@ public final class GestureEngine {
         let up = deltaAccumulator > 0
         deltaAccumulator = 0
         lastTickTime = now
+        didStep = true
         apply(up)
     }
 

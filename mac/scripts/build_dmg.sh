@@ -17,6 +17,15 @@ STAGING_DIR="$ROOT_DIR/build/dmg_root"
 rm -rf "$STAGING_DIR" "$DMG_PATH" "$ZIP_PATH"
 mkdir -p "$STAGING_DIR"
 
+# With NOTARY_PROFILE set (see `xcrun notarytool store-credentials`), Apple checks
+# the app so macOS opens it without warnings.
+if [[ -n "${NOTARY_PROFILE:-}" ]]; then
+    ditto -c -k --keepParent "$APP_BUNDLE" "$ZIP_PATH"
+    xcrun notarytool submit "$ZIP_PATH" --keychain-profile "$NOTARY_PROFILE" --wait
+    xcrun stapler staple "$APP_BUNDLE"
+    rm "$ZIP_PATH"
+fi
+
 echo "Creating updater ZIP: $ZIP_NAME..."
 ditto -c -k --keepParent "$APP_BUNDLE" "$ZIP_PATH"
 
@@ -32,6 +41,11 @@ hdiutil create \
     "$DMG_PATH"
 
 rm -rf "$STAGING_DIR"
+
+if [[ -n "${NOTARY_PROFILE:-}" ]]; then
+    xcrun notarytool submit "$DMG_PATH" --keychain-profile "$NOTARY_PROFILE" --wait
+    xcrun stapler staple "$DMG_PATH"
+fi
 
 echo ""
 echo "ZIP ready: $ZIP_PATH"

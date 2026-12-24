@@ -12,9 +12,14 @@ struct MenuBarPanelView: View {
     var onOpenLoginSettings: (Bool) -> Void
     var onShowAccessibilityGuide: () -> Void = {}
 
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorScheme) private var scheme
+
     var body: some View {
         ZStack {
-            if settings.backdropStyle == .ribbons {
+            if reduceTransparency {
+                scheme == .dark ? EdgeControlTheme.obsidian : Color.white
+            } else if settings.backdropStyle == .ribbons {
                 RibbonsBackdrop()
             } else {
                 WallpaperBackdrop()
@@ -29,8 +34,8 @@ struct MenuBarPanelView: View {
                         settings: settings,
                         live: live,
                         updater: updater,
-                        onBack: { withAnimation(.easeInOut(duration: 0.18)) { live.panelRoute = .main } },
-                        onOpenCorners: { withAnimation(.easeInOut(duration: 0.18)) { live.panelRoute = .corners } },
+                        onBack: { withMotion { live.panelRoute = .main } },
+                        onOpenCorners: { withMotion { live.panelRoute = .corners } },
                         onRefreshPermissions: onRefreshPermissions,
                         onOpenLoginSettings: onOpenLoginSettings,
                         onShowAccessibilityGuide: onShowAccessibilityGuide
@@ -38,7 +43,7 @@ struct MenuBarPanelView: View {
                 case .corners:
                     CornerPickerView(
                         settings: settings,
-                        onBack: { withAnimation(.easeInOut(duration: 0.18)) { live.panelRoute = .settings } }
+                        onBack: { withMotion { live.panelRoute = .settings } }
                     )
                 }
             }
@@ -74,13 +79,15 @@ struct MenuBarPanelView: View {
                         value: $settings.sensitivity,
                         range: 0.5...4.0
                     )
-                    CapsuleSlider(
-                        icon: "arrow.left.and.right",
-                        title: "Seek range",
-                        valueText: "\(Int(round(settings.seekSecondsPerSwipe)))s",
-                        value: $settings.seekSecondsPerSwipe,
-                        range: 20...1000
-                    )
+                    if settings.slideToSeek {
+                        CapsuleSlider(
+                            icon: "arrow.left.and.right",
+                            title: "Seek range",
+                            valueText: "\(Int(round(settings.seekSecondsPerSwipe)))s",
+                            value: $settings.seekSecondsPerSwipe,
+                            range: 20...1000
+                        )
+                    }
                 }
             }
             .opacity(settings.isEnabled ? 1.0 : 0.42)
@@ -101,7 +108,7 @@ struct MenuBarPanelView: View {
                 Spacer()
             }
             Text("Volume & brightness work already. Enable Accessibility to freeze the cursor, post media keys, and show the native macOS HUD.")
-                .font(.system(size: 10))
+                .font(.system(size: 11))
                 .foregroundStyle(.secondary)
             HStack(spacing: 8) {
                 Button("Open Settings") {
@@ -110,7 +117,7 @@ struct MenuBarPanelView: View {
                 }
                 .controlSize(.small)
                 Button("Later") {
-                    withAnimation(.easeOut(duration: 0.15)) {
+                    withMotion {
                         settings.didSeePermissionIntro = true
                     }
                 }
@@ -147,6 +154,7 @@ struct MenuBarPanelView: View {
                 .labelsHidden()
                 .toggleStyle(AccentSwitchStyle())
                 .fixedSize()
+                .accessibilityLabel("Edge Control enabled")
                 .help(settings.isEnabled ? "Pause Edge Control" : "Enable Edge Control")
         }
     }
@@ -161,7 +169,8 @@ struct MenuBarPanelView: View {
                 topColor: leftIsVolume ? EdgeControlTheme.volumeTop : EdgeControlTheme.brightnessTop,
                 bottomColor: leftIsVolume ? EdgeControlTheme.volumeBottom : EdgeControlTheme.brightnessBottom,
                 enabled: settings.leftEnabled,
-                active: live.activeEdge == .left
+                active: live.activeEdge == .left,
+                label: leftIsVolume ? "Volume" : "Brightness"
             ) { newVal in
                 if leftIsVolume {
                     SystemController.shared.setVolume(newVal)
@@ -200,7 +209,8 @@ struct MenuBarPanelView: View {
                 topColor: leftIsVolume ? EdgeControlTheme.brightnessTop : EdgeControlTheme.volumeTop,
                 bottomColor: leftIsVolume ? EdgeControlTheme.brightnessBottom : EdgeControlTheme.volumeBottom,
                 enabled: settings.rightEnabled,
-                active: live.activeEdge == .right
+                active: live.activeEdge == .right,
+                label: leftIsVolume ? "Brightness" : "Volume"
             ) { newVal in
                 if leftIsVolume {
                     let delta = newVal - live.brightnessLevel
@@ -237,14 +247,17 @@ struct MenuBarPanelView: View {
     private func mediaStripPill(enabled: Bool) -> some View {
         HStack(spacing: 18) {
             Button { SystemController.shared.skipTrack(forward: false) } label: {
-                Image(systemName: "backward.fill").font(.system(size: 10))
+                Image(systemName: "backward.fill").font(.system(size: 11))
             }
+            .accessibilityLabel("Previous track")
             Button { SystemController.shared.playPause() } label: {
                 Image(systemName: "play.fill").font(.system(size: 11))
             }
+            .accessibilityLabel("Play or pause")
             Button { SystemController.shared.skipTrack(forward: true) } label: {
-                Image(systemName: "forward.fill").font(.system(size: 10))
+                Image(systemName: "forward.fill").font(.system(size: 11))
             }
+            .accessibilityLabel("Next track")
         }
         .buttonStyle(.plain)
         .foregroundStyle(enabled ? .primary : .secondary)
@@ -266,7 +279,7 @@ struct MenuBarPanelView: View {
                 subtitle: settings.hapticStrength.label,
                 isOn: settings.hapticStrength != .off
             ) {
-                settings.cycleHaptics()
+                settings.toggleHaptics()
                 SystemController.shared.performHaptic(settings.hapticStrength)
             }
 
@@ -278,9 +291,10 @@ struct MenuBarPanelView: View {
                     let active = TrackpadCorner.allCases.filter { settings.action(for: $0) != .doNothing }.count
                     return active == 0 ? "None set" : "\(active) configured"
                 }(),
-                isOn: settings.cornersEnabled
+                isOn: settings.cornersEnabled,
+                opensScreen: true
             ) {
-                withAnimation(.easeInOut(duration: 0.18)) { live.panelRoute = .corners }
+                withMotion { live.panelRoute = .corners }
             }
 
             quickTile(
@@ -316,6 +330,7 @@ struct MenuBarPanelView: View {
         title: String,
         subtitle: String,
         isOn: Bool,
+        opensScreen: Bool = false,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
@@ -333,23 +348,31 @@ struct MenuBarPanelView: View {
                         .font(.system(size: 12, weight: .semibold))
                         .lineLimit(1)
                     Text(subtitle)
-                        .font(.system(size: 10))
+                        .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 0)
+                if opensScreen {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
             }
             .padding(.horizontal, 9)
             .padding(.vertical, 9)
             .glassCard(cornerRadius: 15)
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityValue(subtitle)
+        .accessibilityHint(opensScreen ? "Opens corner settings" : "Turns \(title) \(isOn ? "off" : "on")")
     }
 
     private var footer: some View {
         HStack(spacing: 8) {
             footerCircleButton(icon: "slider.horizontal.3", label: "Settings") {
-                withAnimation(.easeInOut(duration: 0.18)) { live.panelRoute = .settings }
+                withMotion { live.panelRoute = .settings }
             }
 
             Spacer()
@@ -381,5 +404,6 @@ struct MenuBarPanelView: View {
         }
         .buttonStyle(.plain)
         .help(label)
+        .accessibilityLabel(label)
     }
 }

@@ -116,6 +116,9 @@ struct AccentSwitchStyle: ToggleStyle {
             }
             .buttonStyle(.plain)
         }
+        .accessibilityRepresentation {
+            Toggle(isOn: configuration.$isOn) { configuration.label }
+        }
     }
 }
 
@@ -127,9 +130,11 @@ struct VerticalGlassSlider: View {
     let bottomColor: Color
     let enabled: Bool
     let active: Bool
+    let label: String
     var onChange: (Double) -> Void
 
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let clamped = max(0, min(1, value))
@@ -179,9 +184,12 @@ struct VerticalGlassSlider: View {
                 .foregroundStyle(enabled ? topColor : .secondary)
         }
         .opacity(enabled ? 1 : 0.35)
+        .sliderAccessibility(label: label, value: "\(Int(round(clamped * 100))) percent") { direction in
+            onChange(max(0, min(1, clamped + direction / 16)))
+        }
         .scaleEffect(
-            x: (active && (clamped >= 0.999 || clamped <= 0.001)) ? 0.92 : (active ? 1.04 : 1.0),
-            y: (active && (clamped >= 0.999 || clamped <= 0.001)) ? 1.08 : (active ? 1.04 : 1.0),
+            x: reduceMotion ? 1 : (active && (clamped >= 0.999 || clamped <= 0.001)) ? 0.92 : (active ? 1.04 : 1.0),
+            y: reduceMotion ? 1 : (active && (clamped >= 0.999 || clamped <= 0.001)) ? 1.08 : (active ? 1.04 : 1.0),
             anchor: clamped <= 0.001 ? .top : .bottom
         )
         .animation(.spring(response: 0.24, dampingFraction: 0.46), value: active && (clamped >= 0.999 || clamped <= 0.001))
@@ -212,23 +220,31 @@ struct CapsuleSlider: View {
             ZStack(alignment: .leading) {
                 Capsule()
                     .fill(scheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.06))
+                // Tinted fill plus a solid underline keeps the labels readable at any value.
                 Capsule()
-                    .fill(EdgeControlTheme.accent)
+                    .fill(EdgeControlTheme.accent.opacity(scheme == .dark ? 0.30 : 0.26))
                     .frame(width: fillW)
+                    .overlay(alignment: .bottom) {
+                        Capsule()
+                            .fill(EdgeControlTheme.accent)
+                            .frame(height: 3)
+                            .padding(.horizontal, 12)
+                            .padding(.bottom, 2)
+                    }
                 Capsule()
                     .strokeBorder(scheme == .dark ? Color.white.opacity(0.18) : Color.black.opacity(0.10), lineWidth: 0.8)
 
                 HStack(spacing: 10) {
                     Image(systemName: icon)
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(.primary)
                     Text(title)
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(.primary)
                     Spacer()
                     Text(valueText)
                         .font(.system(size: 11, weight: .bold, design: .rounded))
-                        .foregroundStyle(.white.opacity(0.95))
+                        .foregroundStyle(.primary)
                 }
                 .padding(.horizontal, 13)
             }
@@ -242,6 +258,10 @@ struct CapsuleSlider: View {
             )
         }
         .frame(height: 34)
+        .sliderAccessibility(label: title, value: valueText) { direction in
+            let span = range.upperBound - range.lowerBound
+            value = max(range.lowerBound, min(range.upperBound, value + direction * span / 20))
+        }
     }
 }
 
@@ -360,6 +380,8 @@ struct InteractiveTrackpadMap: View {
         .aspectRatio(5.0 / 3.0, contentMode: .fit)
         .frame(maxWidth: .infinity)
         .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Trackpad layout preview")
     }
 
     private func compactKeyLightBar(enabled: Bool) -> some View {

@@ -161,14 +161,14 @@ public final class EdgeHUDController {
                 panel.orderFrontRegardless()
             }
 
-            withAnimation(.timingCurve(0.18, 0.92, 0.24, 1.0, duration: Self.showDuration)) {
+            withMotion(.timingCurve(0.18, 0.92, 0.24, 1.0, duration: Self.showDuration)) {
                 self.model.genieProgress = 1
             }
 
             let hideItem = DispatchWorkItem { [weak self, weak panel] in
                 guard let self, let panel, self.presentationGeneration == gen else { return }
 
-                withAnimation(.timingCurve(0.55, 0.0, 0.85, 0.35, duration: Self.hideDuration)) {
+                withMotion(.timingCurve(0.55, 0.0, 0.85, 0.35, duration: Self.hideDuration)) {
                     self.model.genieProgress = 0
                 }
 

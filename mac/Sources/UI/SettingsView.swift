@@ -23,6 +23,7 @@ struct SettingsView: View {
                         .glassCard(cornerRadius: 999)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("Back")
 
                 Text("Settings")
                     .font(.system(size: 15, weight: .bold))
@@ -32,12 +33,23 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
             }
 
-            // Unified trackpad preview matching Home (continuous inner glow, 25% thinner sliders, corner badges)
-            InteractiveTrackpadMap(settings: settings, live: live)
+            Picker("Settings section", selection: $live.settingsTab) {
+                ForEach(SettingsTab.allCases) { tab in
+                    Text(tab.label).tag(tab)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+
+            if live.settingsTab != .app {
+                InteractiveTrackpadMap(settings: settings, live: live)
+            }
 
             ZStack(alignment: .top) {
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 11) {
+                        switch live.settingsTab {
+                        case .edges:
                         // Top quick action: Configure corners
                         Button(action: onOpenCorners) {
                             HStack(spacing: 10) {
@@ -53,7 +65,7 @@ struct SettingsView: View {
                                     Text("Configure corners")
                                         .font(.system(size: 12.5, weight: .semibold))
                                     Text("4 double-tap shortcuts")
-                                        .font(.system(size: 10))
+                                        .font(.system(size: 11))
                                         .foregroundStyle(.secondary)
                                 }
                                 Spacer()
@@ -67,41 +79,22 @@ struct SettingsView: View {
                         }
                         .buttonStyle(.plain)
 
-                        // Top sliders group: Edge width, Sensitivity, Max touch size
-                        VStack(spacing: 8) {
-                            CapsuleSlider(
-                                icon: "arrow.left.and.right.to.line",
-                                title: "Edge width",
-                                valueText: "\(Int(round(settings.edgeWidthPercent)))%",
-                                value: $settings.edgeWidthPercent,
-                                range: 2...15
-                            )
-                            CapsuleSlider(
-                                icon: "waveform.path.ecg",
-                                title: "Sensitivity",
-                                valueText: String(format: "%.1f×", settings.sensitivity),
-                                value: $settings.sensitivity,
-                                range: 0.5...4.0
-                            )
-                            CapsuleSlider(
-                                icon: "arrow.left.and.right",
-                                title: "Seek range",
-                                valueText: "\(Int(round(settings.seekSecondsPerSwipe)))s",
-                                value: $settings.seekSecondsPerSwipe,
-                                range: 20...1000
-                            )
-                            if settings.palmRejectionEnabled {
-                                CapsuleSlider(
-                                    icon: "hand.raised.fill",
-                                    title: "Max touch size",
-                                    valueText: String(format: "%.1f", settings.palmSizeThreshold),
-                                    value: $settings.palmSizeThreshold,
-                                    range: 0.8...3.5
-                                )
-                            }
-                        }
+                        CapsuleSlider(
+                            icon: "arrow.left.and.right",
+                            title: "Edge width",
+                            valueText: "\(Int(round(settings.edgeWidthPercent)))%",
+                            value: $settings.edgeWidthPercent,
+                            range: 2...15
+                        )
+                        CapsuleSlider(
+                            icon: "waveform.path.ecg",
+                            title: "Sensitivity",
+                            valueText: String(format: "%.1f×", settings.sensitivity),
+                            value: $settings.sensitivity,
+                            range: 0.5...4.0
+                        )
 
-                        sectionLabel("Edges & Palm Rejection")
+                        sectionLabel("Edges")
                         VStack(spacing: 0) {
                             toggleRow(title: "Swap sides", subtitle: "Volume left, brightness right", isOn: $settings.swapSides)
                             divider
@@ -117,18 +110,6 @@ struct SettingsView: View {
                                 .frame(width: 118)
                             }
                             divider
-                            pickerRow(title: "Modifier guard", subtitle: "Require held key") {
-                                Picker("", selection: $settings.modifierGuardRaw) {
-                                    ForEach(ModifierGuard.allCases) { guardMode in
-                                        Text(guardMode.label).tag(guardMode.rawValue)
-                                    }
-                                }
-                                .labelsHidden()
-                                .frame(width: 118)
-                            }
-                            divider
-                            toggleRow(title: "Ignore resting palm", subtitle: "Filters large single-touch contacts", isOn: $settings.palmRejectionEnabled)
-                            divider
                             toggleRow(title: "Left edge", subtitle: settings.swapSides ? "Volume" : "Brightness", isOn: $settings.leftEnabled)
                             divider
                             toggleRow(title: "Right edge", subtitle: settings.swapSides ? "Brightness" : "Volume", isOn: $settings.rightEnabled)
@@ -138,6 +119,38 @@ struct SettingsView: View {
                             toggleRow(title: "Bottom edge", subtitle: settings.swapTopBottom ? "Keyboard backlight" : "Media strip", isOn: $settings.bottomEnabled)
                         }
                         .glassCard(cornerRadius: 14)
+
+                        case .touch:
+                        sectionLabel("Palm Rejection")
+                        VStack(spacing: 0) {
+                            toggleRow(title: "Ignore resting palm", subtitle: "Skips large or flat contacts", isOn: $settings.palmRejectionEnabled)
+                            divider
+                            toggleRow(title: "Ignore while typing", subtitle: "Skips touches just after a key press", isOn: $settings.typingGuardEnabled)
+                            divider
+                            pickerRow(title: "Modifier guard", subtitle: "Require held key") {
+                                Picker("", selection: $settings.modifierGuardRaw) {
+                                    ForEach(ModifierGuard.allCases) { guardMode in
+                                        Text(guardMode.label).tag(guardMode.rawValue)
+                                    }
+                                }
+                                .labelsHidden()
+                                .frame(width: 118)
+                            }
+                        }
+                        .glassCard(cornerRadius: 14)
+                        if settings.palmRejectionEnabled {
+                            CapsuleSlider(
+                                icon: "hand.raised.fill",
+                                title: "Palm size limit",
+                                valueText: settings.palmSizeThreshold < 1.3 ? "Strict" : settings.palmSizeThreshold <= 2.0 ? "Normal" : "Relaxed",
+                                value: $settings.palmSizeThreshold,
+                                range: 0.8...3.5
+                            )
+                            Text("Palm still triggering? Drag toward Strict.")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                                .padding(.leading, 4)
+                        }
 
                         sectionLabel("While Sliding")
                         VStack(spacing: 0) {
@@ -161,9 +174,28 @@ struct SettingsView: View {
                         }
                         .glassCard(cornerRadius: 14)
 
+                        case .app:
                         sectionLabel("Media & HUD")
                         VStack(spacing: 0) {
                             toggleRow(title: "Slide to seek", subtitle: "Scrub media edge instead of skip", isOn: $settings.slideToSeek)
+                            if settings.slideToSeek {
+                                CapsuleSlider(
+                                    icon: "arrow.left.and.right",
+                                    title: "Seek range",
+                                    valueText: "\(Int(round(settings.seekSecondsPerSwipe)))s",
+                                    value: $settings.seekSecondsPerSwipe,
+                                    range: 20...1000
+                                )
+                                .padding(.horizontal, 8)
+                                .padding(.bottom, 8)
+                            }
+                            if !SystemController.hasDeveloperTools {
+                                divider
+                                pickerRow(title: "Song details & seek", subtitle: "Needs Apple's Command Line Tools") {
+                                    Button("Install…") { SystemController.installDeveloperTools() }
+                                        .controlSize(.small)
+                                }
+                            }
                             divider
                             toggleRow(
                                 title: "Double-tap play/pause",
@@ -221,12 +253,6 @@ struct SettingsView: View {
                                 )
                             )
                             divider
-                            if !SystemController.hasDeveloperTools {
-                                Text("Song details and slide-to-seek need Apple's Command Line Tools: run xcode-select --install")
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(.secondary)
-                                    .padding(.horizontal, 12)
-                            }
                             toggleRow(title: "Automatic updates", subtitle: "Check for new versions on launch", isOn: $settings.autoCheckUpdates)
                             divider
                             HStack {
@@ -246,7 +272,7 @@ struct SettingsView: View {
                                     Text("Accessibility")
                                         .font(.system(size: 12, weight: .medium))
                                     Text(live.accessibilityGranted ? "Granted" : "Needed for pointer freeze & native HUD")
-                                        .font(.system(size: 10))
+                                        .font(.system(size: 11))
                                         .foregroundStyle(.secondary)
                                 }
                                 Spacer()
@@ -275,6 +301,7 @@ struct SettingsView: View {
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 10)
+                        }
                     }
                     .padding(.top, 10)
                     .padding(.bottom, 8)
@@ -290,21 +317,21 @@ struct SettingsView: View {
     private var updateStatusView: some View {
         switch updater.status {
         case .idle:
-            Text("Up to date checks enabled").font(.system(size: 10)).foregroundStyle(.secondary)
+            Text("Up to date checks enabled").font(.system(size: 11)).foregroundStyle(.secondary)
         case .checking:
-            Text("Checking for updates…").font(.system(size: 10)).foregroundStyle(.secondary)
+            Text("Checking for updates…").font(.system(size: 11)).foregroundStyle(.secondary)
         case .upToDate(let v):
-            Text("You're up to date (v\(v))").font(.system(size: 10)).foregroundStyle(.green)
+            Text("You're up to date (v\(v))").font(.system(size: 11)).foregroundStyle(.green)
         case .available(let v, _, _, _, _):
             Text("Version \(v) is available").font(.system(size: 10, weight: .semibold)).foregroundStyle(EdgeControlTheme.accent)
         case .downloading(let v, let p):
-            Text("Downloading \(v)… \(Int(p * 100))%").font(.system(size: 10)).foregroundStyle(.secondary)
+            Text("Downloading \(v)… \(Int(p * 100))%").font(.system(size: 11)).foregroundStyle(.secondary)
         case .installing(let v):
             Text("Installing \(v) & relaunching…").font(.system(size: 10, weight: .semibold)).foregroundStyle(EdgeControlTheme.accent)
         case .downloaded:
-            Text("Downloaded — opened in Finder").font(.system(size: 10)).foregroundStyle(.green)
+            Text("Downloaded — opened in Finder").font(.system(size: 11)).foregroundStyle(.green)
         case .error(let msg):
-            Text(msg).font(.system(size: 10)).foregroundStyle(.secondary)
+            Text(msg).font(.system(size: 11)).foregroundStyle(.secondary)
         }
     }
 
@@ -350,7 +377,7 @@ struct SettingsView: View {
         Toggle(isOn: isOn) {
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).font(.system(size: 12, weight: .medium))
-                Text(subtitle).font(.system(size: 10)).foregroundStyle(.secondary)
+                Text(subtitle).font(.system(size: 11)).foregroundStyle(.secondary)
             }
         }
         .toggleStyle(AccentSwitchStyle())
@@ -362,10 +389,11 @@ struct SettingsView: View {
         HStack {
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).font(.system(size: 12, weight: .medium))
-                Text(subtitle).font(.system(size: 10)).foregroundStyle(.secondary)
+                Text(subtitle).font(.system(size: 11)).foregroundStyle(.secondary)
             }
             Spacer()
             content()
+                .accessibilityLabel(title)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
@@ -386,6 +414,7 @@ struct CornerPickerView: View {
                         .glassCard(cornerRadius: 999)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("Back")
 
                 Text("Corner Double-Taps")
                     .font(.system(size: 15, weight: .bold))
@@ -423,7 +452,7 @@ struct CornerPickerView: View {
 
                 Spacer()
 
-                Picker("", selection: Binding(
+                Picker("\(corner.label) action", selection: Binding(
                     get: { settings.action(for: corner) },
                     set: { settings.setAction($0, for: corner) }
                 )) {
@@ -629,6 +658,7 @@ private struct ShortcutRecorderRow: View {
                     }
                     .buttonStyle(.plain)
                     .help("Clear shortcut")
+                    .accessibilityLabel("Clear shortcut")
                 }
             }
         }
@@ -674,6 +704,7 @@ private struct AppPickerRow: View {
                 }
                 .buttonStyle(.plain)
                 .help("Clear app")
+                .accessibilityLabel("Clear app")
             }
         }
     }
